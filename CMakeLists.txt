@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(RAGEEngine VERSION 0.20.0 LANGUAGES CXX)
+project(RAGEEngine VERSION 0.21.0 LANGUAGES C CXX)
 include(CTest)
 option(RAGE_BUILD_EDITOR "Build the RAGE desktop editor" ON)
 option(RAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -15,11 +15,52 @@ include(FetchContent)
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+
+# Broad, production-oriented model import. USD and VRML are opt-in upstream;
+# enable them explicitly so .usd/.usdz and .wrl/.x3dv are included in RAGE.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_USD_IMPORTER ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_VRML_IMPORTER ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_USD_VERBOSE_LOGS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "" FORCE)
+set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(assimp
+ GIT_REPOSITORY https://github.com/assimp/assimp.git
+ GIT_TAG v6.0.6
+ GIT_SHALLOW TRUE)
+FetchContent_Declare(lua
+ GIT_REPOSITORY https://github.com/lua/lua.git
+ GIT_TAG v5.4.7
+ GIT_SHALLOW TRUE)
 FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git GIT_TAG 3.4 GIT_SHALLOW TRUE)
 FetchContent_Declare(glm GIT_REPOSITORY https://github.com/g-truc/glm.git GIT_TAG 1.0.1 GIT_SHALLOW TRUE)
-FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.90.9 GIT_SHALLOW TRUE)
+FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.90.9-docking GIT_SHALLOW TRUE)
 FetchContent_Declare(nlohmann_json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.11.3 GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(glfw glm nlohmann_json)
+FetchContent_MakeAvailable(glfw glm nlohmann_json assimp)
+
+# Lua 5.4 is built as a small static runtime for sandboxed per-entity scripts.
+add_library(rage_lua STATIC
+ ${lua_SOURCE_DIR}/lapi.c ${lua_SOURCE_DIR}/lauxlib.c ${lua_SOURCE_DIR}/lbaselib.c
+ ${lua_SOURCE_DIR}/lcode.c ${lua_SOURCE_DIR}/lcorolib.c ${lua_SOURCE_DIR}/lctype.c
+ ${lua_SOURCE_DIR}/ldblib.c ${lua_SOURCE_DIR}/ldebug.c ${lua_SOURCE_DIR}/ldo.c
+ ${lua_SOURCE_DIR}/ldump.c ${lua_SOURCE_DIR}/lfunc.c ${lua_SOURCE_DIR}/lgc.c
+ ${lua_SOURCE_DIR}/linit.c ${lua_SOURCE_DIR}/liolib.c ${lua_SOURCE_DIR}/llex.c
+ ${lua_SOURCE_DIR}/lmathlib.c ${lua_SOURCE_DIR}/lmem.c ${lua_SOURCE_DIR}/loadlib.c
+ ${lua_SOURCE_DIR}/lobject.c ${lua_SOURCE_DIR}/lopcodes.c ${lua_SOURCE_DIR}/loslib.c
+ ${lua_SOURCE_DIR}/lparser.c ${lua_SOURCE_DIR}/lstate.c ${lua_SOURCE_DIR}/lstring.c
+ ${lua_SOURCE_DIR}/lstrlib.c ${lua_SOURCE_DIR}/ltable.c ${lua_SOURCE_DIR}/ltablib.c
+ ${lua_SOURCE_DIR}/ltm.c ${lua_SOURCE_DIR}/lundump.c ${lua_SOURCE_DIR}/lutf8lib.c
+ ${lua_SOURCE_DIR}/lvm.c ${lua_SOURCE_DIR}/lzio.c)
+target_include_directories(rage_lua PUBLIC ${lua_SOURCE_DIR})
+set_target_properties(rage_lua PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+
 FetchContent_GetProperties(imgui)
 if(NOT imgui_POPULATED)
  FetchContent_Populate(imgui)
@@ -88,7 +129,7 @@ add_library(rage_core
  src/assets/AssetCooker.cpp src/ui/UiSystem.cpp src/debug/CrashReporter.cpp)
 add_dependencies(rage_core rage_shaders)
 target_include_directories(rage_core PUBLIC src)
-target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json winmm ws2_32 dbghelp windowscodecs ole32 shell32)
+target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json assimp::assimp rage_lua winmm ws2_32 dbghelp windowscodecs ole32 shell32)
 target_compile_definitions(rage_core PUBLIC GLFW_INCLUDE_VULKAN GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
 if(MSVC)
  target_compile_options(rage_core PRIVATE /W4 /permissive-)
