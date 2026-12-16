@@ -604,6 +604,7 @@ bool EditorLayer::createNewProject(Scene& scene) {
     auto& cube = scene.createEntity("Cube", EntityKind::Mesh);
     cube.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
     cube.meshRenderer->assetPath = "builtin://Cube";
+    const std::uint64_t startupCubeId = cube.id;
     auto& light = scene.createEntity("Directional Light", EntityKind::DirectionalLight);
     light.directionalLight->direction = {-0.4F, -1.0F, -0.3F};
     const auto sceneFile = root / "Assets/Scenes/Main.ragescene";
@@ -616,7 +617,7 @@ bool EditorLayer::createNewProject(Scene& scene) {
     scenePath_ = sceneFile.string();
     projectLoaded_ = true;
     projectManagerOpen_ = false;
-    selectedEntity_ = cube.id;
+    selectedEntity_ = startupCubeId;
     selectionInitialized_ = true;
     undoHistory_.clear();
     redoHistory_.clear();
@@ -2201,6 +2202,12 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
   }
   ImGui::EndChild();
   ImGui::End();
+}
+
+void EditorLayer::saveCurrentProject(const Scene& scene) {
+  if (!projectLoaded_) return;
+  saveScene(scene);
+  saveProjectSettings();
 }
 
 void EditorLayer::saveScene(const Scene& scene) {
