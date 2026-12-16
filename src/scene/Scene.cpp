@@ -759,7 +759,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
   try {
     Json root;
     root["format"] = "RAGE Scene";
-    root["version"] = 7;
+    root["version"] = 8;
     root["entities"] = Json::array();
 
     for (const auto& entity : entities_) {
@@ -807,6 +807,12 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
           {"color", toJson(entity.directionalLight->color)},
           {"intensity", entity.directionalLight->intensity},
           {"castShadows", entity.directionalLight->castShadows}
+        };
+      }
+      if (entity.script) {
+        components["script"] = {
+          {"assetPath", entity.script->assetPath},
+          {"enabled", entity.script->enabled}
         };
       }
       if (entity.rigidBody) {
@@ -864,7 +870,7 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
     input >> root;
     const int version = root.value("version", 0);
     if (!root.is_object() || root.value("format", std::string{}) != "RAGE Scene" ||
-        (version < 1 || version > 7) || !root.contains("entities") ||
+        (version < 1 || version > 8) || !root.contains("entities") ||
         !root["entities"].is_array()) {
       throw std::runtime_error("Unsupported or invalid RAGE scene.");
     }
@@ -958,6 +964,12 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
             component.value("color", Json{}), glm::vec3(1.0F));
           entity.directionalLight->intensity = component.value("intensity", 1.0F);
           entity.directionalLight->castShadows = component.value("castShadows", true);
+        }
+        if (components.contains("script")) {
+          const auto& component = components["script"];
+          entity.script.emplace();
+          entity.script->assetPath = component.value("assetPath", std::string{});
+          entity.script->enabled = component.value("enabled", true);
         }
         if (components.contains("rigidBody")) {
           const auto& component = components["rigidBody"];
