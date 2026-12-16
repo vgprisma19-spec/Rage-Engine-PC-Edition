@@ -41,6 +41,7 @@ struct MeshGeometry {
 
 struct MeshRendererComponent {
   std::string assetPath;
+  std::uint32_t assetMeshIndex{0};
   std::shared_ptr<MeshGeometry> geometry;
   glm::vec3 tint{1.0F};
   bool castShadows{true};
