@@ -91,6 +91,7 @@ private:
  bool updateScreenSpaceResources(std::uint32_t imageIndex,const glm::vec4& viewportRect,
                                  const render::ScreenSpaceSettings& settings);
  void cleanupScreenSpaceResources();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
+ bool refreshShadowDescriptors();
  bool createCommandPool();bool createCommandBuffers();bool createSyncObjects();bool createImGuiDescriptorPool();
  bool initializeImGuiRenderer();void shutdownImGuiRenderer();bool initializeEditorUi(GLFWwindow*);void shutdownEditorUi();
  bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv);
