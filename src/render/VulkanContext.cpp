@@ -2241,33 +2241,63 @@ void VulkanContext::cleanupScreenSpaceResources() {
   screenSpaceExtent_ = {};
 }
 bool VulkanContext::createToneMappingResources() {
-  VkDescriptorSetLayoutBinding binding{};
-  binding.binding = 0; binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  binding.descriptorCount = 1; binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  if (hdrImageViews_.size() != ssrTargets_.size() ||
+      hdrImageViews_.size() != ssgiTargets_.size() ||
+      hdrImageViews_.empty()) return false;
+
+  std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+  for (std::uint32_t binding = 0; binding < static_cast<std::uint32_t>(bindings.size()); ++binding) {
+    bindings[binding].binding = binding;
+    bindings[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[binding].descriptorCount = 1;
+    bindings[binding].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  }
   VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  layout.bindingCount = 1; layout.pBindings = &binding;
-  if (!checkVk(vkCreateDescriptorSetLayout(device_, &layout, nullptr, &toneMapDescriptorSetLayout_),
-               "vkCreateDescriptorSetLayout(tone mapping)")) return false;
-  VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(hdrImageViews_.size())};
+  layout.bindingCount = static_cast<std::uint32_t>(bindings.size());
+  layout.pBindings = bindings.data();
+  if (!checkVk(vkCreateDescriptorSetLayout(
+      device_, &layout, nullptr, &toneMapDescriptorSetLayout_),
+      "vkCreateDescriptorSetLayout(tone mapping)")) return false;
+
+  VkDescriptorPoolSize size{
+    VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+    static_cast<std::uint32_t>(hdrImageViews_.size() * bindings.size())
+  };
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-  pool.maxSets = static_cast<std::uint32_t>(hdrImageViews_.size()); pool.poolSizeCount = 1; pool.pPoolSizes = &size;
-  if (!checkVk(vkCreateDescriptorPool(device_, &pool, nullptr, &toneMapDescriptorPool_),
-               "vkCreateDescriptorPool(tone mapping)")) return false;
+  pool.maxSets = static_cast<std::uint32_t>(hdrImageViews_.size());
+  pool.poolSizeCount = 1;
+  pool.pPoolSizes = &size;
+  if (!checkVk(vkCreateDescriptorPool(
+      device_, &pool, nullptr, &toneMapDescriptorPool_),
+      "vkCreateDescriptorPool(tone mapping)")) return false;
+
   std::vector<VkDescriptorSetLayout> layouts(hdrImageViews_.size(), toneMapDescriptorSetLayout_);
   toneMapDescriptorSets_.resize(hdrImageViews_.size(), VK_NULL_HANDLE);
   VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
   allocation.descriptorPool = toneMapDescriptorPool_;
-  allocation.descriptorSetCount = static_cast<std::uint32_t>(layouts.size()); allocation.pSetLayouts = layouts.data();
-  if (!checkVk(vkAllocateDescriptorSets(device_, &allocation, toneMapDescriptorSets_.data()),
-               "vkAllocateDescriptorSets(tone mapping)")) return false;
+  allocation.descriptorSetCount = static_cast<std::uint32_t>(layouts.size());
+  allocation.pSetLayouts = layouts.data();
+  if (!checkVk(vkAllocateDescriptorSets(
+      device_, &allocation, toneMapDescriptorSets_.data()),
+      "vkAllocateDescriptorSets(tone mapping)")) return false;
+
   for (std::size_t i = 0; i < toneMapDescriptorSets_.size(); ++i) {
-    VkDescriptorImageInfo image{};
-    image.sampler = hdrSampler_; image.imageView = hdrImageViews_[i];
-    image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = toneMapDescriptorSets_[i]; write.dstBinding = 0; write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; write.pImageInfo = &image;
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    const std::array<VkDescriptorImageInfo, 3> images{{
+      {hdrSampler_, hdrImageViews_[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {screenSpaceSampler_, ssrTargets_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {screenSpaceSampler_, ssgiTargets_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+    }};
+    std::array<VkWriteDescriptorSet, 3> writes{};
+    for (std::uint32_t binding = 0; binding < static_cast<std::uint32_t>(writes.size()); ++binding) {
+      writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+      writes[binding].dstSet = toneMapDescriptorSets_[i];
+      writes[binding].dstBinding = binding;
+      writes[binding].descriptorCount = 1;
+      writes[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      writes[binding].pImageInfo = &images[binding];
+    }
+    vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()),
+                           writes.data(), 0, nullptr);
   }
   return true;
 }
@@ -3127,6 +3157,10 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
       ToneMapPushConstants toneSettings{};
       toneSettings.swapchainIsSrgb = swapchainIsSrgb_ ? 1 : 0;
       toneSettings.exposureMultiplier = std::exp2(std::clamp(exposureEv, -10.0F, 10.0F));
+      toneSettings.ssgiStrength = screenSpaceSettings_.indirectLightingEnabled
+        ? screenSpaceSettings_.indirectStrength : 0.0F;
+      toneSettings.ssrStrength = screenSpaceSettings_.reflectionsEnabled
+        ? screenSpaceSettings_.reflectionStrength : 0.0F;
       toneSettings.viewportUvTransform = uvTransform;
       vkCmdPushConstants(commandBuffer, toneMapPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT,
                          0, sizeof(ToneMapPushConstants), &toneSettings);
@@ -3389,7 +3423,7 @@ bool VulkanContext::recreateSwapchain(GLFWwindow* window) {
     createSwapchain(window) && createImageViews() && createDepthResources() &&
     createHdrResources() && createRenderPass() && createFramebuffers() &&
     createSceneFramebuffers() && createGraphicsPipeline() && createSkyPipeline() &&
-    createToneMappingResources() && createToneMappingPipeline();
+    createScreenSpaceResources() && createToneMappingResources() && createToneMappingPipeline();
   return recreated && initializeImGuiRenderer();
 }
 
