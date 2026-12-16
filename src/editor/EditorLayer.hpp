@@ -5,6 +5,7 @@
 #include "render/ShadowSettings.hpp"
 #include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
+#include "scripting/ScriptSystem.hpp"
 #include "ui/UiSystem.hpp"
 
 #include <cstdint>
@@ -19,7 +20,7 @@ namespace rage {
 class EditorLayer final {
 public:
   bool initialize();
-  void render(Scene& scene, const Camera& camera, AudioSystem& audio);
+  void render(Scene& scene, const Camera& camera, AudioSystem& audio, ScriptSystem& scripts);
   void saveCurrentProject(const Scene& scene);
 
   [[nodiscard]] bool hasOpenProject() const noexcept { return projectLoaded_; }
@@ -50,7 +51,8 @@ private:
   void renderToolbar(Scene&, AudioSystem&);
   void renderProjectManager(Scene&);
   void renderUiDesigner();
-  void renderHierarchy(Scene&, AudioSystem&, float, float);
+  void renderHierarchy(Scene&, AudioSystem&, ScriptSystem&, float, float);
+  void renderScriptEditor();
   void renderInspector(Scene&, float, float, float);
   void renderViewport(Scene&, const Camera&, float, float, float, float);
   void renderContentBrowser(Scene&, float, float, float, float);
@@ -84,6 +86,10 @@ private:
   UiCanvas uiCanvas_;
   std::uint64_t selectedUiElement_{0};
   std::array<char, 256> uiElementTextBuffer_{};
+  std::array<char, 65536> scriptEditorBuffer_{};
+  std::filesystem::path scriptEditorPath_;
+  std::string scriptEditorStatus_;
+  bool scriptEditorVisible_{false};
   bool uiDesignerVisible_{false};
   bool projectManagerOpen_{true};
   bool projectLoaded_{false};
