@@ -2323,7 +2323,7 @@ bool VulkanContext::createScreenSpaceResources() {
         frame.uniformBuffer, frame.uniformMemory)) return false;
   }
 
-  std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
+  std::array<VkDescriptorSetLayoutBinding, 11> bindings{};
   bindings[0].binding = 0;
   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   bindings[0].descriptorCount = 1;
@@ -2343,7 +2343,7 @@ bool VulkanContext::createScreenSpaceResources() {
 
   const std::array<VkDescriptorPoolSize, 2> poolSizes{{
     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<std::uint32_t>(count)},
-    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 7U)}
+    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 10U)}
   }};
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool.maxSets = static_cast<std::uint32_t>(count);
@@ -2395,13 +2395,13 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
                                                 const render::ScreenSpaceSettings& settings) {
   if (imageIndex >= screenSpaceFrames_.size() ||
       imageIndex >= hdrImageViews_.size() || imageIndex >= depthImageViews_.size() ||
-      imageIndex >= gbufferNormalViews_.size() || imageIndex >= gbufferAlbedoViews_.size()) return false;
+      imageIndex >= gbufferNormalViews_.size() || imageIndex >= gbufferAlbedoViews_.size() ||
+      depthPyramids_.empty() || ssgiTargets_.empty()) return false;
 
   const auto safeSettings = render::sanitizeScreenSpaceSettings(settings);
   const float width = static_cast<float>(swapchainExtent_.width);
   const float height = static_cast<float>(swapchainExtent_.height);
   const float aspect = width / std::max(height, 1.0F);
-  const glm::mat4 viewProjection = camera_.viewProjection(aspect);
   ScreenSpaceUniformData data;
   const float viewportAspect = viewportRect.z > 1.0F && viewportRect.w > 1.0F
     ? viewportRect.z / viewportRect.w : aspect;
@@ -2426,6 +2426,25 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
       ? 1.0F : 0.0F
   };
 
+  const bool historyCanBeUsed = hasSsgiHistory_ &&
+    safeSettings.indirectLightingEnabled &&
+    previousSsgiHistoryImageIndex_ < ssgiTargets_.size() &&
+    previousSsgiHistoryImageIndex_ != imageIndex;
+  const std::uint32_t historyIndex = historyCanBeUsed
+    ? previousSsgiHistoryImageIndex_
+    : static_cast<std::uint32_t>((imageIndex + 1U) % ssgiTargets_.size());
+  data.previousViewProjection = historyCanBeUsed
+    ? previousViewProjection_ : screenViewProjection;
+  data.temporalSettings = {
+    historyCanBeUsed ? 1.0F : 0.0F,
+    0.88F,
+    0.003F,
+    0.82F
+  };
+  data.previousViewportUvTransform = historyCanBeUsed
+    ? previousViewportUvTransform_ : data.viewportUvTransform;
+  data.frameInfo = {static_cast<float>(screenSpaceFrameIndex_ % 4096U), width, height, 0.0F};
+
   auto& frame = screenSpaceFrames_[imageIndex];
   void* mapped = nullptr;
   if (!checkVk(vkMapMemory(device_, frame.uniformMemory, 0,
@@ -2441,7 +2460,7 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
 
   if (imageIndex >= depthPyramids_.size() ||
       depthPyramids_[imageIndex].fullView == VK_NULL_HANDLE) return false;
-  const std::array<VkDescriptorImageInfo, 7> images{{
+  const std::array<VkDescriptorImageInfo, 10> images{{
     {hdrSampler_, hdrImageViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {depthSampler_, depthImageViews_[imageIndex], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
     {screenSpaceSampler_, gbufferNormalViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -2449,9 +2468,12 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
     {prefilteredEnvironmentMap_.sampler, prefilteredEnvironmentMap_.view,
      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {brdfIntegrationLut_.sampler, brdfIntegrationLut_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-    {depthPyramidSampler_, depthPyramids_[imageIndex].fullView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+    {depthPyramidSampler_, depthPyramids_[imageIndex].fullView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {screenSpaceSampler_, ssgiTargets_[historyIndex].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {depthSampler_, depthImageViews_[historyIndex], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+    {depthSampler_, gbufferNormalViews_[historyIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
   }};
-  std::array<VkWriteDescriptorSet, 8> writes{};
+  std::array<VkWriteDescriptorSet, 11> writes{};
   writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   writes[0].dstSet = frame.descriptorSet;
   writes[0].dstBinding = 0;
