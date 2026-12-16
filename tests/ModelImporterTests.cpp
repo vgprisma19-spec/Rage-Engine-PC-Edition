@@ -17,6 +17,15 @@ void require(bool condition, const char* message) {
   if (!condition) throw std::runtime_error(message);
 }
 
+template <typename Operation>
+void requireWithError(Operation&& operation, std::string& error, const char* label) {
+  error.clear();
+  if (!operation()) {
+    const std::string detail = error.empty() ? "No diagnostic was provided." : error;
+    throw std::runtime_error(std::string(label) + ": " + detail);
+  }
+}
+
 std::string encodeBase64(const std::vector<std::uint8_t>& input) {
   static constexpr char alphabet[] =
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -74,9 +83,9 @@ int main() {
     builtinCube.meshRenderer->geometry=rage::createPrimitiveGeometry(rage::PrimitiveType::Cube);
     const fs::path builtinScenePath=root/"builtin.ragescene";
     std::string builtinError;
-    require(builtinScene.save(builtinScenePath,&builtinError),builtinError.c_str());
+    requireWithError([&] { return builtinScene.save(builtinScenePath,&builtinError); }, builtinError, "Saving built-in scene failed");
     rage::Scene builtinReloaded;
-    require(builtinReloaded.load(builtinScenePath,&builtinError),builtinError.c_str());
+    requireWithError([&] { return builtinReloaded.load(builtinScenePath,&builtinError); }, builtinError, "Reloading built-in scene failed");
     require(meshCount(builtinReloaded)==1U &&
             builtinReloaded.renderInstances().front().mesh != nullptr,
             "Built-in engine primitives must survive scene save and reopen.");
@@ -97,12 +106,12 @@ int main() {
     }
     rage::Scene objScene;
     std::string error;
-    require(objScene.importModel(objPath,&error),error.c_str());
+    requireWithError([&] { return objScene.importModel(objPath,&error); }, error, "OBJ import failed");
     require(meshCount(objScene)==1U,"OBJ importer should create one mesh entity.");
     const auto objScenePath=root/"obj.ragescene";
-    require(objScene.save(objScenePath,&error),error.c_str());
+    requireWithError([&] { return objScene.save(objScenePath,&error); }, error, "Saving OBJ scene failed");
     rage::Scene objReloaded;
-    require(objReloaded.load(objScenePath,&error),error.c_str());
+    requireWithError([&] { return objReloaded.load(objScenePath,&error); }, error, "Reloading OBJ scene failed");
     require(meshCount(objReloaded)==1U,"OBJ geometry must reload from the source asset.");
     require(objReloaded.renderInstances().size()>=1U,"OBJ reload must produce a render instance.");
 
@@ -128,12 +137,12 @@ int main() {
         << "\"scenes\":[{\"nodes\":[0]}],\"scene\":0\n}";
     }
     rage::Scene gltfScene;
-    require(gltfScene.importModel(gltfPath,&error),error.c_str());
+    requireWithError([&] { return gltfScene.importModel(gltfPath,&error); }, error, "glTF 2.0 import failed");
     require(meshCount(gltfScene)==1U,"glTF importer should create one mesh entity.");
     const auto gltfScenePath=root/"gltf.ragescene";
-    require(gltfScene.save(gltfScenePath,&error),error.c_str());
+    requireWithError([&] { return gltfScene.save(gltfScenePath,&error); }, error, "Saving glTF scene failed");
     rage::Scene gltfReloaded;
-    require(gltfReloaded.load(gltfScenePath,&error),error.c_str());
+    requireWithError([&] { return gltfReloaded.load(gltfScenePath,&error); }, error, "Reloading glTF scene failed");
     require(meshCount(gltfReloaded)==1U,"glTF geometry must reload from the source asset.");
 
     // A GLB 2.0 file shares the glTF mesh/accessor schema but stores JSON and
@@ -171,12 +180,12 @@ int main() {
                    static_cast<std::streamsize>(glbBytes.size()));
     }
     rage::Scene glbScene;
-    require(glbScene.importModel(glbPath,&error),error.c_str());
+    requireWithError([&] { return glbScene.importModel(glbPath,&error); }, error, "GLB 2.0 import failed");
     require(meshCount(glbScene)==1U,"GLB 2.0 importer should create one mesh entity.");
     const auto glbScenePath=root/"glb.ragescene";
-    require(glbScene.save(glbScenePath,&error),error.c_str());
+    requireWithError([&] { return glbScene.save(glbScenePath,&error); }, error, "Saving GLB scene failed");
     rage::Scene glbReloaded;
-    require(glbReloaded.load(glbScenePath,&error),error.c_str());
+    requireWithError([&] { return glbReloaded.load(glbScenePath,&error); }, error, "Reloading GLB scene failed");
     require(meshCount(glbReloaded)==1U,"GLB geometry must reload from the source asset.");
 
     const fs::path vrmlPath=root/"triangle.wrl";
@@ -188,12 +197,12 @@ int main() {
               "coordIndex [ 0, 1, 2, -1 ] } }\n";
     }
     rage::Scene vrmlScene;
-    require(vrmlScene.importModel(vrmlPath,&error),error.c_str());
+    requireWithError([&] { return vrmlScene.importModel(vrmlPath,&error); }, error, "VRML97 import failed");
     require(meshCount(vrmlScene)==1U,"VRML97 IndexedFaceSet importer should create one mesh entity.");
     const auto vrmlScenePath=root/"vrml.ragescene";
-    require(vrmlScene.save(vrmlScenePath,&error),error.c_str());
+    requireWithError([&] { return vrmlScene.save(vrmlScenePath,&error); }, error, "Saving VRML scene failed");
     rage::Scene vrmlReloaded;
-    require(vrmlReloaded.load(vrmlScenePath,&error),error.c_str());
+    requireWithError([&] { return vrmlReloaded.load(vrmlScenePath,&error); }, error, "Reloading VRML scene failed");
     require(meshCount(vrmlReloaded)==1U,"VRML geometry must reload from the source asset.");
 
     const fs::path x3dvPath=root/"triangle.x3dv";
@@ -205,12 +214,12 @@ int main() {
               "coordIndex [ 0, 1, 2, -1 ] } }\\n";
     }
     rage::Scene x3dvScene;
-    require(x3dvScene.importModel(x3dvPath,&error),error.c_str());
+    requireWithError([&] { return x3dvScene.importModel(x3dvPath,&error); }, error, "X3D Classic import failed");
     require(meshCount(x3dvScene)==1U,"X3D Classic importer should create one mesh entity.");
     const auto x3dvScenePath=root/"x3dv.ragescene";
-    require(x3dvScene.save(x3dvScenePath,&error),error.c_str());
+    requireWithError([&] { return x3dvScene.save(x3dvScenePath,&error); }, error, "Saving X3D scene failed");
     rage::Scene x3dvReloaded;
-    require(x3dvReloaded.load(x3dvScenePath,&error),error.c_str());
+    requireWithError([&] { return x3dvReloaded.load(x3dvScenePath,&error); }, error, "Reloading X3D scene failed");
     require(meshCount(x3dvReloaded)==1U,"X3D Classic geometry must reload from the source asset.");
 
     fs::remove_all(root);

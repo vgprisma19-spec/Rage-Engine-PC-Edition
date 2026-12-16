@@ -22,11 +22,13 @@ int main() {
     auto& panel=canvas.create(rage::UiElementType::Panel,"HUD Root");
     panel.position={100.0F,80.0F};
     panel.size={600.0F,300.0F};
+    const std::uint64_t panelId = panel.id;
     auto& button=canvas.create(rage::UiElementType::Button,"Start Game");
     button.position={24.0F,32.0F};
     button.size={220.0F,56.0F};
     button.anchor=rage::UiAnchor::TopLeft;
-    require(canvas.setParent(button.id,panel.id),"Button should be parented to the panel.");
+    const std::uint64_t buttonId = button.id;
+    require(canvas.setParent(buttonId,panelId),"Button should be parented to the panel.");
 
     const rage::UiRect buttonRect=canvas.absoluteRect(button.id);
     require(std::abs(buttonRect.position.x-124.0F)<1.0e-4F &&
@@ -55,15 +57,15 @@ int main() {
     rage::UiCanvas loaded;
     require(loaded.load(path,&error),error.c_str());
     require(loaded.elements().size()==3U,"UI canvas should reload all seven-type schema elements.");
-    const auto* loadedButton=loaded.find(button.id);
+    const auto* loadedButton=loaded.find(buttonId);
     const auto* loadedSlider=loaded.find(slider.id);
-    require(loadedButton && loadedButton->parentId==panel.id &&
+    require(loadedButton && loadedButton->parentId==panelId &&
             loadedButton->text=="Start Game","UI parent/text properties must persist.");
     require(loadedSlider && std::abs(loadedSlider->value-0.75F)<1.0e-5F,
             "UI control values must persist.");
 
     require(loaded.remove(panel.id),"Removing a panel should succeed.");
-    require(!loaded.find(button.id),"Removing a panel should also remove its descendants.");
+    require(!loaded.find(buttonId),"Removing a panel should also remove its descendants.");
 
     std::error_code ignored;
     fs::remove(path,ignored);
