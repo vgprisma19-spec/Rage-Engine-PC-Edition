@@ -3437,7 +3437,11 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
     {{"sceneDepth", RenderResourceAccess::Read},
      {"depthHierarchy", RenderResourceAccess::Write}},
     {"Opaque Geometry"},
-    [this, commandBuffer, imageIndex]() {
+    [this, commandBuffer, imageIndex, &scenePassActive]() {
+      if (scenePassActive) {
+        vkCmdEndRenderPass(commandBuffer);
+        scenePassActive = false;
+      }
       if (imageIndex >= depthPyramids_.size()) return false;
       auto& pyramid = depthPyramids_[imageIndex];
       for (std::uint32_t mip = 0; mip < depthPyramidMipLevels_; ++mip) {
