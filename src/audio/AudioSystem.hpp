@@ -26,6 +26,7 @@ private:
   bool send(const std::wstring& command, std::string* error = nullptr) const;
   std::filesystem::path currentPath_;
   float volume_{0.8F};
+  bool opened_{false};
   bool playing_{false};
   bool paused_{false};
 };
