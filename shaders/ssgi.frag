@@ -39,8 +39,8 @@ bool insideViewport(vec2 sceneUv) {
 bool segmentVisible(vec3 origin, vec3 target, vec2 originUv, vec2 targetUv) {
   vec3 segment = target - origin;
   float segmentLengthSquared = max(dot(segment, segment), 1.0e-5);
-  for (int checkIndex = 0; checkIndex < 2; ++checkIndex) {
-    float t = (float(checkIndex) + 1.0) / 3.0;
+  for (int checkIndex = 0; checkIndex < 3; ++checkIndex) {
+    float t = (float(checkIndex) + 1.0) / 4.0;
     vec2 checkUv = mix(originUv, targetUv, t);
     float blockerDepth = texture(sceneDepth, checkUv).r;
     if (blockerDepth >= 0.999999) continue;
@@ -108,11 +108,13 @@ void main() {
     if (!segmentVisible(worldPosition, samplePosition, sceneUv, sampleUv)) continue;
 
     vec4 sourceMaterial = texture(albedoMetallic, sampleUv);
-    vec3 sourceDiffuseAlbedo = max(sourceMaterial.rgb, vec3(0.0)) *
-                               (1.0 - clamp(sourceMaterial.a, 0.0, 1.0));
+    float sourceDiffuseFraction = 1.0 - clamp(sourceMaterial.a, 0.0, 1.0);
     vec3 sourceRadiance = max(texture(hdrScene, sampleUv).rgb, vec3(0.0));
     sourceRadiance = min(sourceRadiance, vec3(32.0));
-    vec3 outgoingDiffuse = sourceRadiance * sourceDiffuseAlbedo / PI;
+    // The sampled HDR already contains the source surface's albedo and lighting.
+    // Use metallicity only to reject specular-dominated source pixels; multiplying
+    // by source albedo again would darken the same BRDF response twice.
+    vec3 outgoingDiffuse = sourceRadiance * sourceDiffuseFraction;
 
     float geometryWeight = receiverCosine * sourceCosine /
                            (distanceSquared + 0.35);
