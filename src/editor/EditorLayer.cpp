@@ -2553,6 +2553,13 @@ void EditorLayer::renderUiDesigner() {
   ImGui::SetNextWindowSize({1120.0F, 720.0F}, ImGuiCond_FirstUseEver);
   ImGui::Begin("RAGE UI Designer", &uiDesignerVisible_, ImGuiWindowFlags_NoCollapse);
   ImGui::TextDisabled("CANVAS  |  1920 x 1080 DESIGN SPACE");
+  ImGui::SameLine();
+  ImGui::Checkbox("Snap to Grid", &uiGridSnap_);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(70.0F);
+  ImGui::DragFloat("##UiGridSize", &uiGridSize_, 1.0F, 1.0F, 100.0F, "%.0f px");
+  ImGui::SameLine();
+  ImGui::Checkbox("Preview Interaction", &uiPreviewInteraction_);
   if (ImGui::Button("+ Panel")) {
     auto& element = uiCanvas_.create(UiElementType::Panel, "Panel");
     element.position = {100.0F, 100.0F};
@@ -2640,6 +2647,13 @@ void EditorLayer::renderUiDesigner() {
     const ImVec2 canvasEnd{canvasOrigin.x + logicalCanvas.x, canvasOrigin.y + logicalCanvas.y};
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(canvasOrigin, canvasEnd, IM_COL32(18, 21, 30, 255), 5.0F);
+    if (uiGridSnap_) {
+      const float gridStep = uiGridSize_ * scale;
+      for (float gridX = canvasOrigin.x + gridStep; gridX < canvasEnd.x; gridX += gridStep)
+        draw->AddLine({gridX, canvasOrigin.y}, {gridX, canvasEnd.y}, IM_COL32(55, 61, 77, 90));
+      for (float gridY = canvasOrigin.y + gridStep; gridY < canvasEnd.y; gridY += gridStep)
+        draw->AddLine({canvasOrigin.x, gridY}, {canvasEnd.x, gridY}, IM_COL32(55, 61, 77, 90));
+    }
     draw->AddRect(canvasOrigin, canvasEnd, IM_COL32(112, 93, 170, 255), 5.0F, 0, 1.5F);
     for (const auto& element : uiCanvas_.elements()) {
       if (!element.visible) continue;
@@ -2704,24 +2718,67 @@ void EditorLayer::renderUiDesigner() {
     }
 
     const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool mouseInsideCanvas = mouse.x >= canvasOrigin.x && mouse.y >= canvasOrigin.y &&
+      mouse.x <= canvasEnd.x && mouse.y <= canvasEnd.y;
+    const glm::vec2 logicalPoint{
+      (mouse.x - canvasOrigin.x) / scale,
+      (mouse.y - canvasOrigin.y) / scale
+    };
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-        ImGui::IsWindowHovered() &&
-        mouse.x >= canvasOrigin.x && mouse.y >= canvasOrigin.y &&
-        mouse.x <= canvasEnd.x && mouse.y <= canvasEnd.y) {
-      const glm::vec2 logicalPoint{
-        (mouse.x - canvasOrigin.x) / scale,
-        (mouse.y - canvasOrigin.y) / scale
-      };
+        ImGui::IsWindowHovered() && mouseInsideCanvas) {
       const auto hit = uiCanvas_.hitTest(logicalPoint);
       if (hit) {
         selectedUiElement_ = *hit;
-        if (const UiElement* element = uiCanvas_.find(*hit)) {
+        if (UiElement* element = uiCanvas_.find(*hit)) {
           std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\0');
           std::copy_n(element->text.c_str(), std::min(element->text.size(), uiElementTextBuffer_.size() - 1U),
                       uiElementTextBuffer_.data());
+          if (uiPreviewInteraction_ && element->enabled) {
+            if (element->type == UiElementType::Checkbox) {
+              element->value = element->value >= 0.5F ? 0.0F : 1.0F;
+            } else if (element->type == UiElementType::Slider) {
+              const UiRect rect = uiCanvas_.absoluteRect(element->id);
+              const float amount = std::clamp((logicalPoint.x - rect.position.x) /
+                                              std::max(element->size.x, 1.0F), 0.0F, 1.0F);
+              element->value = element->minimum + amount * (element->maximum - element->minimum);
+            } else if (element->type == UiElementType::Button) {
+              statusMessage_ = "UI preview button activated: " + element->text;
+            }
+          } else {
+            const UiRect rect = uiCanvas_.absoluteRect(element->id);
+            uiDragOffset_ = logicalPoint - rect.position;
+            uiDesignerDragging_ = true;
+          }
         }
+      } else {
+        selectedUiElement_ = 0;
+        uiDesignerDragging_ = false;
       }
     }
+    if (uiDesignerDragging_ && !uiPreviewInteraction_ &&
+        ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      if (UiElement* dragged = uiCanvas_.find(selectedUiElement_)) {
+        glm::vec2 desiredAbsolute = logicalPoint - uiDragOffset_;
+        if (dragged->parentId != 0)
+          desiredAbsolute -= uiCanvas_.absoluteRect(dragged->parentId).position;
+        if (uiGridSnap_) {
+          const float step = std::max(uiGridSize_, 1.0F);
+          desiredAbsolute = glm::round(desiredAbsolute / step) * step;
+        }
+        dragged->position = desiredAbsolute;
+      }
+    }
+    if (uiPreviewInteraction_ && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+        selectedUiElement_ != 0 && mouseInsideCanvas) {
+      if (UiElement* active = uiCanvas_.find(selectedUiElement_);
+          active && active->enabled && active->type == UiElementType::Slider) {
+        const UiRect rect = uiCanvas_.absoluteRect(active->id);
+        const float amount = std::clamp((logicalPoint.x - rect.position.x) /
+                                        std::max(active->size.x, 1.0F), 0.0F, 1.0F);
+        active->value = active->minimum + amount * (active->maximum - active->minimum);
+      }
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) uiDesignerDragging_ = false;
     ImGui::Dummy(logicalCanvas);
     ImGui::EndChild();
 
