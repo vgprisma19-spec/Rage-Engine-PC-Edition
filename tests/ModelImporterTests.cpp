@@ -179,8 +179,25 @@ int main() {
     require(vrmlReloaded.load(vrmlScenePath,&error),error.c_str());
     require(meshCount(vrmlReloaded)==1U,"VRML geometry must reload from the source asset.");
 
+    const fs::path x3dvPath=root/"triangle.x3dv";
+    {
+      std::ofstream x3dv(x3dvPath);
+      x3dv << "#X3D V3.3 utf8\\n"
+              "Shape { geometry IndexedFaceSet { "
+              "coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] } "
+              "coordIndex [ 0, 1, 2, -1 ] } }\\n";
+    }
+    rage::Scene x3dvScene;
+    require(x3dvScene.importModel(x3dvPath,&error),error.c_str());
+    require(meshCount(x3dvScene)==1U,"X3D Classic importer should create one mesh entity.");
+    const auto x3dvScenePath=root/"x3dv.ragescene";
+    require(x3dvScene.save(x3dvScenePath,&error),error.c_str());
+    rage::Scene x3dvReloaded;
+    require(x3dvReloaded.load(x3dvScenePath,&error),error.c_str());
+    require(meshCount(x3dvReloaded)==1U,"X3D Classic geometry must reload from the source asset.");
+
     fs::remove_all(root);
-    std::cout << "Model importer tests passed: OBJ, glTF 2.0, GLB 2.0, VRML97 and scene reload.\n";
+    std::cout << "Model importer tests passed: OBJ, glTF 2.0, GLB 2.0, VRML97, X3D Classic and scene reload.\n";
     return 0;
   } catch(const std::exception& exception) {
     std::error_code ignored;
