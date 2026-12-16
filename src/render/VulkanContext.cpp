@@ -2850,8 +2850,8 @@ bool VulkanContext::createShadowPipeline() {
 }
 
 bool VulkanContext::createRenderPass() {
-  std::array<VkAttachmentDescription, 4> sceneAttachments{};
-  for (std::uint32_t attachment = 0; attachment < 3U; ++attachment) {
+  std::array<VkAttachmentDescription, 5> sceneAttachments{};
+  for (std::uint32_t attachment = 0; attachment < 4U; ++attachment) {
     sceneAttachments[attachment].format = hdrFormat_;
     sceneAttachments[attachment].samples = VK_SAMPLE_COUNT_1_BIT;
     sceneAttachments[attachment].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
@@ -2861,21 +2861,22 @@ bool VulkanContext::createRenderPass() {
     sceneAttachments[attachment].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     sceneAttachments[attachment].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
   }
-  sceneAttachments[3].format = depthFormat_;
-  sceneAttachments[3].samples = VK_SAMPLE_COUNT_1_BIT;
-  sceneAttachments[3].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-  sceneAttachments[3].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  sceneAttachments[3].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
-  sceneAttachments[3].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  sceneAttachments[3].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  sceneAttachments[3].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+  sceneAttachments[4].format = depthFormat_;
+  sceneAttachments[4].samples = VK_SAMPLE_COUNT_1_BIT;
+  sceneAttachments[4].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  sceneAttachments[4].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  sceneAttachments[4].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  sceneAttachments[4].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  sceneAttachments[4].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  sceneAttachments[4].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
 
-  const std::array<VkAttachmentReference, 3> colorRefs{{
+  const std::array<VkAttachmentReference, 4> colorRefs{{
     {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
     {1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
-    {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}
+    {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+    {3, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}
   }};
-  VkAttachmentReference depthRef{3, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+  VkAttachmentReference depthRef{4, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
   VkSubpassDescription sceneSubpass{};
   sceneSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
   sceneSubpass.colorAttachmentCount = static_cast<std::uint32_t>(colorRefs.size());
