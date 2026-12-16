@@ -175,6 +175,6 @@ void main() {
 
   // Store a signed lighting delta: the compositor replaces only the fallback
   // environment specular estimate, rather than adding a second reflection layer.
-  vec3 screenSpecular = hitRadiance * fresnel;
+  vec3 screenSpecular = hitRadiance * (fresnel * brdf.x + brdf.y);
   outReflectionDelta = vec4(screenSpecular - environmentFallback, clamp(confidence, 0.0, 1.0));
 }
