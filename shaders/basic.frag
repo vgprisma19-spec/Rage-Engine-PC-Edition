@@ -9,6 +9,8 @@ layout(location=6) in vec2 texCoord;
 layout(location=7) in vec4 worldTangent;
 layout(location=8) in vec4 shadowPosition3;
 layout(location=0) out vec4 outColor;
+layout(location=1) out vec4 outNormalRoughness;
+layout(location=2) out vec4 outAlbedoMetallic;
 layout(set=0,binding=0,std140) uniform DrawData {
   mat4 model; vec4 baseColor; vec4 materialParams; vec4 emissiveData;
   vec4 lightDirectionIntensity; vec4 lightColor; vec4 cameraPosition; vec4 cameraForward;
@@ -194,4 +196,8 @@ void main(){
     if(cascade>=0)color=mix(color,cascadeDebugColor(cascade),0.38);
   }
   outColor=vec4(color,drawData.baseColor.a*baseSample.a);
+  // G-buffer guides for screen-space ray effects. Non-PBR objects opt out of
+  // reflective tracing by writing maximum roughness and zero metallic.
+  outNormalRoughness=vec4(n,model==0?effectiveRoughness:1.0);
+  outAlbedoMetallic=vec4(weatheredBase,model==0?metallic:0.0);
 }
