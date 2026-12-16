@@ -143,7 +143,8 @@ private:
  VkSampler shadowSampler_{VK_NULL_HANDLE};VkRenderPass shadowRenderPass_{VK_NULL_HANDLE};
  std::array<VkFramebuffer,kShadowCascadeCount> shadowFramebuffers_{};
  VkPipelineLayout shadowPipelineLayout_{VK_NULL_HANDLE};VkPipeline shadowPipeline_{VK_NULL_HANDLE};
- VkExtent2D shadowExtent_{2048,2048};
+ // Higher-resolution cascades reduce world-space texel size; PCF in basic.frag softens remaining edges.
+ VkExtent2D shadowExtent_{4096,4096};
  std::array<glm::mat4,kShadowCascadeCount> shadowViewProjections_{};
  glm::vec4 shadowCascadeSplits_{35.0F,100.0F,180.0F,300.0F};
  glm::vec4 shadowCascadeTexelWorldSize_{0.0F};
