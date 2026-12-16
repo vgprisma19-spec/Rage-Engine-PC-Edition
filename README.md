@@ -1,1 +1,127 @@
-# Rage-Engine-PC-Edition
+# RAGE Engine — PC Edition 0.16 (Viewport, Camera and CSM Stability)
+
+RAGE is an independent native Windows game-engine project inspired by the ambition of large open-world rendering technology. Its PC runtime and editor are being designed around C++20 and Vulkan. The goal is a scalable high-realism renderer, not a mobile renderer stretched to a desktop window.
+
+## Current editor foundation
+
+- Native Windows 10/11 x64 application using C++20, CMake, GLFW and Vulkan 1.2+.
+- Dear ImGui editor with a dark purple theme.
+- Workspace tabs for Objects, Scripts, Scene, Lights, UI, Effects, Audio and Config.
+- Entity component model: Transform, optional Mesh Renderer, PBR-ready Material, Camera, Directional Light and Rigid Body components.
+- Drag-and-drop parent/child hierarchy with cycle prevention and world-transform preservation on reparent.
+- Recursive world transforms for rendering, selection outlines, picking and camera focus.
+- Inspector controls for entity identity, local transform, visibility and component properties, including base color, metallic, roughness, AO, emissive and texture references.
+- Content Browser categories for Textures, Models, Scripts, Presets and HDR Environment maps.
+- HDR Environment import copies a selected Radiance .hdr/.rgbe file to Assets/Environment/default.hdr; the renderer detects file changes and rebuilds IBL maps.
+- Viewport zoom clamps mouse/trackpad spikes; camera F-focus frames the selected mesh's transformed bounds. Orbit distance is constrained by the current selected mesh or whole-scene bounds.
+- Camera input is updated before the editor draws selection bounds and gizmos, so camera motion and overlay projection use the same frame matrix. Wheel input is disabled over the toolbar and active ImGui widgets.
+- Manipulator pivots use the mesh bounds centre; rotate/scale preserve that centre for imported meshes with off-centre source origins.
+- Selection-box edges are clipped in Vulkan homogeneous clip space before perspective division to prevent detached yellow segments near camera clipping planes.
+- Versioned .ragescene scene save/load (format v6, including layered material properties and Rigid Body data; formats v1–v5 remain supported).
+- Data-driven Render Graph that validates resource dependencies and schedules frame passes.
+- Per-entity, per-frame Vulkan uniform descriptors for material and lighting data.
+- Per-material shading selection: direct-lit PBR, three-band Toon and Unlit.
+- Layered PBR controls: clearcoat GGX lobe, clearcoat roughness, wetness-driven roughness response and dust tint/roughness response; values are stored in scene format v6.
+- OBJ import reads vt UVs and position/UV/normal face references, supports positive and negative indices, and generates tangent/bitangent handedness per triangle.
+- Vulkan mesh vertices carry UV and tangent data; imported meshes and the editor cube expose five vertex attributes.
+- Windows min/max macros are disabled before GLFW/Vulkan headers to keep standard-library `std::min` / `std::max` calls compatible with MSVC.
+- Windows Imaging Component decodes PNG/JPEG/BMP/TIFF to RGBA, uploads GPU textures through staging buffers and explicit image-layout barriers, and caches SRGB/linear variants.
+- Per-material base-color, tangent-space normal, metallic-roughness, ambient-occlusion and emissive maps are bound to the forward shader. Missing/invalid paths use valid neutral defaults instead of uninitialized descriptors.
+- Radiance RGBE HDR import with bounded dimensions and support for modern per-channel RLE and flat/legacy scanlines.
+- CPU-generated environment cubemap, cosine-weighted diffuse irradiance cubemap, GGX-prefiltered specular cubemap mip chain and split-sum BRDF integration LUT.
+- Vulkan uploads create cube-compatible layered images and a 2D BRDF LUT with explicit staging copies, image-layout barriers and mip-aware samplers.
+- PBR now combines direct Cook-Torrance lighting with split-sum diffuse/specular image-based lighting; scenes without an HDR file use initialized neutral environment maps.
+- Base-color and emissive maps use SRGB; normal, metallic-roughness and AO maps use linear UNORM data.
+- Scene directional-light data is passed to the draw pipeline.
+- Per-swapchain-image floating-point HDR color targets (`R16G16B16A16_SFLOAT`, with an `R32G32B32A32_SFLOAT` fallback).
+- Separate HDR scene and presentation render passes; the HDR scene is sampled by a fullscreen ACES fitted tone-mapping pass.
+- Four stabilized Cascaded Shadow Maps (CSM) rendered into a 2048×2048-per-cascade depth texture array, with configurable log/linear split distribution, overlapping cascade transitions, final-distance fade and manual 3×3 PCF for PBR and Toon.
+- Per-material cast-shadow data is kept in the scene; the CSM baseline currently uses the active scene directional light.
+- Global HDR exposure slider (−5 to +5 EV) in Inspector → Render Settings, applied before ACES without changing material values. Tone mapping samples the scene viewport sub-rectangle of the full-resolution HDR target rather than stretching the whole editor frame into the central viewport.
+- Camera-frustum culling for opaque geometry; the shadow pass still considers off-camera objects so they can cast into the view.
+- Editor UI is composited after tone mapping so ImGui colors are not tone-mapped with the 3D scene.
+- Free-fly, orbit, pan, focus and wheel-zoom camera navigation.
+- Runtime foundations: monotonic FrameClock/Delta Time, keyboard/mouse/gamepad input sampling, binary ResourceManager cache, worker JobSystem, and a CPU profiler.
+- Gameplay foundations: sphere-based rigid-body physics with gravity, ground collision and raycasts; transform keyframe animation; A* navigation graph; guarded native C++ script callbacks.
+- Production foundations: UDP socket transport, WAV playback baseline, localization catalog/fallback, input-frame replay data, standalone generic ECS registry, UI canvas/hit testing, safe asset-copy cooker and Windows crash minidumps.
+- Scene rendering is clipped to the editor viewport's actual framebuffer rectangle; fullscreen tone-map sampling uses the same normalized viewport rectangle.
+- Procedural 3D ground grid and colored world axes (X red, Y green, Z blue).
+- Click-to-select picking against transformed instances of the current unit-cube mesh, including object rotation and scale.
+- Selected-object bounds outline and interactive Move / Rotate / Scale axis and XY/XZ/YZ plane handles.
+- World and Local transform spaces; snapping controls for translation, rotation and scale.
+- Ctrl+Z / Ctrl+Y scene history for gizmo transforms, Inspector edits, entity creation/deletion and OBJ imports.
+- Native Windows OBJ import, GPU mesh buffers, triangle-accurate viewport picking and scene reload.
+
+## Viewport controls
+
+Camera wheel input is bounded; scrolling over the viewport toolbar or an active widget does not zoom the scene.
+
+- **W / A / S / D:** free-fly forward, left, backward and right while the pointer is over the Scene Viewport.
+- **E / Q:** fly vertically up / down.
+- **Hold right mouse button + move mouse:** look around in free-fly mode; release right mouse to return the cursor.
+- **Middle mouse drag:** orbit around the current focus point.
+- **Shift + middle mouse drag:** pan the camera and focus point together.
+- **Mouse wheel:** zoom toward or away from the focus point; while right mouse is held, it dollies the free camera.
+- **F:** frame the selected mesh using its transformed bounds centre and size (including parent transforms).
+- **Left Shift:** accelerate free-fly movement (3×) when the middle mouse button is not held.
+- **Left Ctrl:** precision movement (0.25×) when the middle mouse button is not held.
+- Keyboard flight is enabled while the Scene Viewport is hovered; click the viewport before using WASD.
+
+## Selection, transform tools and model import
+
+- Click a visible mesh in the viewport to select it; click empty space to clear selection.
+- **MOVE / ROTATE / SCALE** choose the active transform tool.
+- Drag red X, green Y or blue Z axis handles, or the XY/XZ/YZ plane handles.
+- **WORLD / LOCAL** switches gizmo orientation between global axes and the selected object's rotation basis.
+- Enable **SNAP** to quantize translation, rotation or scale using the visible step value.
+- The Inspector remains synchronized with the selected entity's transform.
+- **Ctrl+Z / Ctrl+Y:** undo / redo gizmo edits, Inspector edits, entity create/delete and OBJ import operations.
+- **Material → Shading Model:** choose PBR, TOON or UNLIT for each mesh.
+- In Content Browser → MODELS, choose **IMPORT OBJ** to copy a Wavefront OBJ into `Assets/Models` and create a scene entity.
+- Imported OBJ meshes are rendered with dedicated Vulkan vertex/index buffers and selected by ray/triangle intersection.
+
+This milestone imports Wavefront OBJ geometry (positions, normals and polygon faces triangulated on import). FBX, glTF, MTL material extraction and texture assignment are not supported yet. The imported OBJ asset path is stored in the scene file and reloaded when the scene is opened.
+
+## Build requirements
+
+Windows 10/11 x64, Visual Studio 2022 with Desktop C++, CMake 3.24+, Vulkan SDK 1.2+ and a Vulkan-capable GPU driver. Internet access on first configure fetches GLFW, GLM, Dear ImGui and nlohmann/json.
+
+    cmake --preset windows-x64-release
+    cmake --build --preset build-release
+    .\out\build\windows-x64-release\Release\RAGEEditor.exe
+
+Keep the generated shaders folder beside RAGEEditor.exe.
+
+## Development roadmap
+
+1. **Scene/components foundation:** Transform, Mesh Renderer, Camera and Directional Light components; parent/child transforms and versioned scene serialization.
+2. **Asset pipeline:** extend OBJ with FBX, glTF 2.0, texture and material import, caching and safe error reporting.
+3. **Render Graph and shading:** floating-point HDR, ACES tone mapping, manual EV exposure and frustum culling began in 0.11; 0.16 upgrades directional shadows to four blended CSM cascades and fixes the editor viewport HDR sampling. Next: local-light shadows, contact shadows, outlines, transparency, compute effects and automatic exposure.
+4. **Lighting and post-processing:** split-sum IBL is implemented in 0.14; next add global illumination, screen-space/planar reflections, bloom, depth of field, temporal exposure and color grading.
+5. **Atmosphere and weather:** physically-based blue daytime sky, physically dark night exposure, fog controls, dynamic weather and the RAGE volumetric-cloud system.
+6. **Open-world runtime:** world-cell streaming, asynchronous asset residency, physics/vehicle simulation, AI crowds/traffic, missions, inventory and persistence.
+
+## Honest implementation status
+
+The current forward Vulkan path consumes per-entity material and directional-light data. PBR combines direct Cook-Torrance/GGX lighting with split-sum IBL (diffuse irradiance, prefiltered GGX specular and a BRDF LUT). Toon uses three hard diffuse bands, and Unlit bypasses direct lighting. IBL is environment lighting, not full multi-bounce global illumination. The original 0.11 frame sequence used three CSM depth passes; 0.16 now uses four overlapped cascades with configurable blend and debug coloring. The frame still draws camera-frustum-culled opaque geometry into floating-point HDR targets, composites the editor viewport sub-rectangle with ACES and EV exposure, then draws the editor overlay. The 0.12 material slice added a layered clearcoat BRDF lobe and scalar wetness/dust response. The 0.13 slice added OBJ UV/tangent data and five GPU material-map bindings. The 0.14 slice adds Radiance HDR import and CPU-convolved environment, irradiance, prefiltered specular and BRDF resources. The Render Graph still does not own a general transient-resource allocator or automatic Vulkan barrier compiler.
+
+Material maps are loaded at first use through Windows Imaging Component and uploaded to Vulkan as one-mip sampled images. Missing/unsupported paths fall back to white albedo/MR/AO/emissive maps and a flat normal map. Material-map mip generation, anisotropic filtering and material texture hot-reload remain future work. Environment IBL uses a Radiance HDR file at Assets/Environment/default.hdr; the editor imports one through Content Browser → ENVIRONMENT → IMPORT HDR. The default CPU convolution profile is 128px environment/specular, 16px irradiance, 8 prefilter mips and a 64px BRDF LUT. HDR decoding is bounded to 16M source pixels. The current CSM implementation uses four camera-frustum cascades with texel-snapped light matrices, overlapping transition coverage, configurable split distribution, 3×3 PCF and optional cascade-color debugging. Exposure is manually controlled in EV; automatic/temporal exposure is not implemented. Point/spot lights and shadows, contact shadows, multi-bounce GI, screen-space/planar reflections, bloom, depth of field, outlines, transparency, sky, weather and volumetric clouds remain future work. The OBJ importer reads positions, UVs and normals and generates triangle tangents; FBX, glTF and MTL extraction are not implemented. The component and parent/child scene foundation remains independent of visual style. Runtime subsystem scope is intentionally foundational: PhysicsWorld currently supports sphere bodies, a ground plane and raycasts; animation is transform keyframes; AI navigation is an explicit node graph with A*; scripts are native C++ callbacks (no Lua/C#/visual graph VM); audio is single-channel Windows WAV playback; networking is UDP transport only; UI canvas data and hit-testing are not yet rendered by the runtime UI pipeline. The generic ECS registry is available alongside, not yet replacing, the existing scene/hierarchy storage. AssetCooker currently copies and validates files rather than converting/compressing formats. Input replay records frames but is not yet wired to deterministic whole-engine playback. Crash dumps are local Windows minidumps; there is no telemetry upload.
+
+The mobile Phase 4.2 graphics archive is a reference for porting the atmosphere/cloud subsystem. It is not the complete old mobile editor and its Android/OpenGL ES runtime is not reused as the PC renderer.
+
+## Rendering principles
+
+- Clear daytime sky must be blue; gray overcast must be driven by actual cloud/weather state rather than an accidental global fog effect.
+- Night exposure must become genuinely dark.
+- Fog, cloud coverage, sun elevation and exposure must be independent controls.
+- The default renderer must not require hardware ray tracing. Advanced GPU features can be optional quality tiers.
+- Each milestone must pass a Windows build; visual quality must also be checked in a real Vulkan runtime on PC hardware.
+
+## RAGE PC 0.16 — graphics stability slice
+
+- Fixed the one-frame camera/overlay ordering issue that could detach the yellow selection bounds and transform gizmo while orbiting, panning or zooming.
+- Camera zoom now uses the live selection radius, or the aggregate visible-scene bounds when nothing is selected, to avoid diving through large geometry.
+- Fixed HDR tone-map UVs for the editor's central viewport, preventing the extreme crop/zoom artifact shown in the supplied screenshot.
+- Expanded directional CSM to four cascades with overlapping transition coverage, configurable split lambda, shadow distance, blend width, slope depth bias and texel-scaled normal bias controls.
+- Added an optional cascade-color debug view in Inspector → Render Settings; global render settings remain accessible even with no selected object.
+- Automated tests cover camera bounds, cascade split distribution and cascade overlap math. Physical-GPU visual validation is still required.
