@@ -2139,10 +2139,12 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
   data.screenInfo = {width, height, 1.0F / std::max(width, 1.0F),
                      1.0F / std::max(height, 1.0F)};
   data.traceParameters = {
-    safeSettings.reflectionsEnabled ? safeSettings.reflectionMaxDistance : 0.0F,
+    safeSettings.reflectionsEnabled && safeSettings.reflectionStrength > 0.0F
+      ? safeSettings.reflectionMaxDistance : 0.0F,
     safeSettings.reflectionThickness,
     safeSettings.indirectRadiusPixels,
-    safeSettings.indirectLightingEnabled ? 1.0F : 0.0F
+    safeSettings.indirectLightingEnabled && safeSettings.indirectStrength > 0.0F
+      ? 1.0F : 0.0F
   };
 
   auto& frame = screenSpaceFrames_[imageIndex];
