@@ -2623,7 +2623,13 @@ void EditorLayer::renderUiDesigner() {
         element.type == UiElementType::Image ? "[I] " :
         element.type == UiElementType::ProgressBar ? "[Progress] " :
         element.type == UiElementType::Checkbox ? "[Check] " : "[Slider] ";
-      const std::string label = std::string(prefix) +
+      unsigned int depth = 0;
+      const UiElement* parent = element.parentId != 0 ? uiCanvas_.find(element.parentId) : nullptr;
+      while (parent && depth < 8U) {
+        ++depth;
+        parent = parent->parentId != 0 ? uiCanvas_.find(parent->parentId) : nullptr;
+      }
+      const std::string label = std::string(depth * 2U, ' ') + prefix +
         (element.text.empty() ? "Element" : element.text) + "##" + std::to_string(element.id);
       if (ImGui::Selectable(label.c_str(), selectedUiElement_ == element.id)) {
         selectedUiElement_ = element.id;
@@ -2794,6 +2800,30 @@ void EditorLayer::renderUiDesigner() {
       int anchor = static_cast<int>(selected->anchor);
       if (ImGui::Combo("Anchor", &anchor, anchors, IM_ARRAYSIZE(anchors)))
         selected->anchor = static_cast<UiAnchor>(anchor);
+      std::vector<std::string> parentLabels{"Canvas Root"};
+      std::vector<std::uint64_t> parentIds{0};
+      for (const auto& candidate : uiCanvas_.elements()) {
+        if (candidate.type == UiElementType::Panel && candidate.id != selected->id) {
+          parentLabels.push_back(candidate.text.empty()
+            ? "Panel " + std::to_string(candidate.id) : candidate.text);
+          parentIds.push_back(candidate.id);
+        }
+      }
+      std::vector<const char*> parentItems;
+      parentItems.reserve(parentLabels.size());
+      for (const auto& label : parentLabels) parentItems.push_back(label.c_str());
+      int parentIndex = 0;
+      for (std::size_t index = 0; index < parentIds.size(); ++index) {
+        if (parentIds[index] == selected->parentId) {
+          parentIndex = static_cast<int>(index);
+          break;
+        }
+      }
+      if (ImGui::Combo("Parent Panel", &parentIndex, parentItems.data(),
+                       static_cast<int>(parentItems.size()))) {
+        if (!uiCanvas_.setParent(selected->id, parentIds[static_cast<std::size_t>(parentIndex)]))
+          statusMessage_ = "UI parent change rejected: only Panels can contain children and cycles are not allowed.";
+      }
       ImGui::InputText("Text / Label", uiElementTextBuffer_.data(), uiElementTextBuffer_.size());
       selected->text = uiElementTextBuffer_.data();
       ImGui::DragFloat2("Position", &selected->position.x, 1.0F);
@@ -2815,6 +2845,20 @@ void EditorLayer::renderUiDesigner() {
       }
       ImGui::Checkbox("Visible", &selected->visible);
       ImGui::Checkbox("Enabled", &selected->enabled);
+      if (ImGui::Button("DUPLICATE ELEMENT", {-1.0F, 26.0F})) {
+        const UiElement original = *selected;
+        UiElement& duplicate = uiCanvas_.create(original.type, original.text + " Copy");
+        const std::uint64_t newId = duplicate.id;
+        duplicate = original;
+        duplicate.id = newId;
+        duplicate.text = original.text + " Copy";
+        duplicate.position += glm::vec2(20.0F);
+        selectedUiElement_ = newId;
+        std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\\0');
+        std::copy_n(duplicate.text.c_str(),
+                    std::min(duplicate.text.size(), uiElementTextBuffer_.size() - 1U),
+                    uiElementTextBuffer_.data());
+      }
       if (ImGui::Button("DELETE ELEMENT", {-1.0F, 28.0F})) {
         uiCanvas_.remove(selected->id);
         selectedUiElement_ = 0;
