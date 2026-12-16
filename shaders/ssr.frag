@@ -172,6 +172,11 @@ void main() {
   vec3 environmentFallback = textureLod(
     prefilteredEnvironment, reflectionDirection, roughness * maxMip).rgb *
     (fresnel * brdf.x + brdf.y);
+  // The PBR material shader blends to a sharp mip-zero environment sample at
+  // very low roughness; mirror that exact fallback before computing the delta.
+  vec3 sharpEnvironment = textureLod(prefilteredEnvironment, reflectionDirection, 0.0).rgb;
+  environmentFallback = mix(environmentFallback, sharpEnvironment * fresnel,
+                             1.0 - smoothstep(0.0, 0.08, roughness));
 
   vec3 hitRadiance = max(texture(hdrScene, hitUv).rgb, vec3(0.0));
   float distanceFade = 1.0 - smoothstep(maxDistance * 0.55, maxDistance, currentT);
