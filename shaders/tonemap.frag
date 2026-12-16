@@ -33,8 +33,8 @@ vec4 bilateralUpsample(sampler2D lowResolution, vec2 sceneUv,
     for (int x = 0; x < 2; ++x) {
       ivec2 pixel = clamp(basePixel + ivec2(x, y), ivec2(0), resolution - 1);
       vec2 tapUv = (vec2(pixel) + 0.5) / vec2(resolution);
-      float tapDepth = texelFetch(sceneDepth, pixel, 0).r;
-      vec3 tapNormal = normalize(texelFetch(sceneNormal, pixel, 0).xyz);
+      float tapDepth = texture(sceneDepth, tapUv).r;
+      vec3 tapNormal = normalize(texture(sceneNormal, tapUv).xyz);
 
       float spatialX = x == 0 ? 1.0 - fraction.x : fraction.x;
       float spatialY = y == 0 ? 1.0 - fraction.y : fraction.y;
