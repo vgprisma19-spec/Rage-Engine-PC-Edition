@@ -282,8 +282,9 @@ bool importVrml97IntoScene(Scene& scene, const std::filesystem::path& path,
     if (!input) throw std::runtime_error("Could not open VRML file.");
     const std::string source((std::istreambuf_iterator<char>(input)),
                              std::istreambuf_iterator<char>());
-    if (source.find("#VRML") == std::string::npos)
-      throw std::runtime_error("The selected file is not an ASCII VRML97 document.");
+    if (source.find("#VRML") == std::string::npos &&
+        source.find("#X3D") == std::string::npos)
+      throw std::runtime_error("The selected file is not an ASCII VRML97/X3D Classic document.");
 
     Entity& modelRoot = scene.createEntity(path.stem().string(), EntityKind::Empty);
     const std::uint64_t rootId = modelRoot.id;
@@ -760,7 +761,7 @@ bool Scene::importModel(const std::filesystem::path& path, std::string* error) {
       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
     return value;
   }();
-  if (extension == ".wrl" || extension == ".vrml")
+  if (extension == ".wrl" || extension == ".vrml" || extension == ".x3dv")
     return importVrml97IntoScene(*this, path, error);
   const SceneSnapshot before = snapshot();
   try {
