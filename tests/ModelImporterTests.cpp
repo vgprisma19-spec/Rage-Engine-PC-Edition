@@ -45,6 +45,13 @@ void appendU16(std::vector<std::uint8_t>& bytes, std::uint16_t value) {
   bytes.push_back(static_cast<std::uint8_t>((value>>8U)&0xffU));
 }
 
+void appendU32(std::vector<std::uint8_t>& bytes, std::uint32_t value) {
+  bytes.push_back(static_cast<std::uint8_t>(value&0xffU));
+  bytes.push_back(static_cast<std::uint8_t>((value>>8U)&0xffU));
+  bytes.push_back(static_cast<std::uint8_t>((value>>16U)&0xffU));
+  bytes.push_back(static_cast<std::uint8_t>((value>>24U)&0xffU));
+}
+
 std::size_t meshCount(const rage::Scene& scene) {
   std::size_t count=0;
   for(const auto& entity:scene.entities()) if(entity.meshRenderer) ++count;
@@ -114,6 +121,47 @@ int main() {
     require(gltfReloaded.load(gltfScenePath,&error),error.c_str());
     require(meshCount(gltfReloaded)==1U,"glTF geometry must reload from the source asset.");
 
+    // A GLB 2.0 file shares the glTF mesh/accessor schema but stores JSON and
+    // binary buffer chunks in the same container.
+    std::string glbJson =
+      "{\\"asset\\":{\\"version\\":\\"2.0\\",\\"generator\\":\\"RAGE GLB tests\\"},"
+      "\\"buffers\\":[{\\"byteLength\\":42}],"
+      "\\"bufferViews\\":[{\\"buffer\\":0,\\"byteOffset\\":0,\\"byteLength\\":36,\\"target\\":34962},"
+      "{\\"buffer\\":0,\\"byteOffset\\":36,\\"byteLength\\":6,\\"target\\":34963}],"
+      "\\"accessors\\":[{\\"bufferView\\":0,\\"componentType\\":5126,\\"count\\":3,\\"type\\":\\"VEC3\\",\\"min\\":[0,0,0],\\"max\\":[1,1,0]},"
+      "{\\"bufferView\\":1,\\"componentType\\":5123,\\"count\\":3,\\"type\\":\\"SCALAR\\"}],"
+      "\\"meshes\\":[{\\"name\\":\\"GLBTriangle\\",\\"primitives\\":[{\\"attributes\\":{\\"POSITION\\":0},\\"indices\\":1,\\"mode\\":4}]}],"
+      "\\"nodes\\":[{\\"name\\":\\"GLBNode\\",\\"mesh\\":0}],"
+      "\\"scenes\\":[{\\"nodes\\":[0]}],\\"scene\\":0}";
+    while ((glbJson.size() & 3U) != 0U) glbJson.push_back(' ');
+    std::vector<std::uint8_t> glbBytes;
+    const std::uint32_t jsonChunkLength = static_cast<std::uint32_t>(glbJson.size());
+    const std::uint32_t binaryChunkLength = static_cast<std::uint32_t>(gltfBinary.size());
+    const std::uint32_t glbTotalLength = 12U + 8U + jsonChunkLength + 8U + binaryChunkLength;
+    appendU32(glbBytes,0x46546c67U); // glTF magic
+    appendU32(glbBytes,2U);
+    appendU32(glbBytes,glbTotalLength);
+    appendU32(glbBytes,jsonChunkLength);
+    appendU32(glbBytes,0x4e4f534aU); // JSON chunk
+    glbBytes.insert(glbBytes.end(),glbJson.begin(),glbJson.end());
+    appendU32(glbBytes,binaryChunkLength);
+    appendU32(glbBytes,0x004e4942U); // BIN chunk
+    glbBytes.insert(glbBytes.end(),gltfBinary.begin(),gltfBinary.end());
+    const fs::path glbPath=root/"triangle.glb";
+    {
+      std::ofstream output(glbPath,std::ios::binary);
+      output.write(reinterpret_cast<const char*>(glbBytes.data()),
+                   static_cast<std::streamsize>(glbBytes.size()));
+    }
+    rage::Scene glbScene;
+    require(glbScene.importModel(glbPath,&error),error.c_str());
+    require(meshCount(glbScene)==1U,"GLB 2.0 importer should create one mesh entity.");
+    const auto glbScenePath=root/"glb.ragescene";
+    require(glbScene.save(glbScenePath,&error),error.c_str());
+    rage::Scene glbReloaded;
+    require(glbReloaded.load(glbScenePath,&error),error.c_str());
+    require(meshCount(glbReloaded)==1U,"GLB geometry must reload from the source asset.");
+
     const fs::path vrmlPath=root/"triangle.wrl";
     {
       std::ofstream vrml(vrmlPath);
@@ -132,7 +180,7 @@ int main() {
     require(meshCount(vrmlReloaded)==1U,"VRML geometry must reload from the source asset.");
 
     fs::remove_all(root);
-    std::cout << "Model importer tests passed: OBJ, glTF 2.0, VRML97 and scene reload.\n";
+    std::cout << "Model importer tests passed: OBJ, glTF 2.0, GLB 2.0, VRML97 and scene reload.\n";
     return 0;
   } catch(const std::exception& exception) {
     std::error_code ignored;
