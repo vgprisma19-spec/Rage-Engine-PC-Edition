@@ -49,6 +49,25 @@ int main() {
           sanitizeShadowNormalBias(100.0F) == 2.0F,
           "Shadow depth and texel-scaled normal bias controls must be finite and bounded.");
 
+  ShadowSettings preset{};
+  applyShadowQualityPreset(preset, ShadowQualityPreset::Low);
+  require(shadowResolutionForQuality(preset) == 1024U,
+          "Low preset must use a 1024 map per cascade.");
+  applyShadowQualityPreset(preset, ShadowQualityPreset::Medium);
+  require(shadowResolutionForQuality(preset) == 2048U,
+          "Medium preset must use a 2048 map per cascade.");
+  applyShadowQualityPreset(preset, ShadowQualityPreset::Ultra);
+  require(shadowResolutionForQuality(preset) == 4096U &&
+          preset.filter == ShadowFilter::PCSS && preset.pcssFilterSamples == 32U,
+          "Ultra preset must enable high-sample PCSS at 4096 resolution.");
+  preset.pcfRadius = 99U;
+  preset.pcssLightSize = std::numeric_limits<float>::infinity();
+  preset.pcssBlockerSamples = 1U;
+  preset = sanitizeShadowSettings(preset);
+  require(preset.pcfRadius == 3U && preset.pcssLightSize == 4.0F &&
+          preset.pcssBlockerSamples == 4U,
+          "Shadow filter controls must be clamped to safe ranges.");
+
   std::cout << "PASS: four-cascade shadow settings and split distribution\n";
   return 0;
 }

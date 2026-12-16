@@ -2,6 +2,7 @@
 #include <GLFW/glfw3.h>
 #include <vulkan/vulkan.h>
 #include "render/Camera.hpp"
+#include "render/CloudSettings.hpp"
 #include "render/ShadowSettings.hpp"
 #include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
@@ -24,7 +25,9 @@ public:
  bool drawFrame(GLFWwindow* window, bool framebufferResized, float viewportAspect,
                 const glm::vec4& viewportRect, std::span<const RenderInstance> instances,
                 float exposureEv, const render::ShadowSettings& shadowSettings,
-                const render::ScreenSpaceSettings& screenSpaceSettings);
+                const render::ScreenSpaceSettings& screenSpaceSettings,
+                const render::VolumetricCloudSettings& cloudSettings,
+                float elapsedSeconds);
  void waitIdle()const;void shutdown();
  [[nodiscard]]const std::string& deviceName()const{return deviceName_;}
  [[nodiscard]]const Camera& camera()const{return camera_;}
@@ -91,9 +94,11 @@ private:
  bool updateScreenSpaceResources(std::uint32_t imageIndex,const glm::vec4& viewportRect,
                                  const render::ScreenSpaceSettings& settings);
  void cleanupScreenSpaceResources();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
+ bool refreshShadowDescriptors();
  bool createCommandPool();bool createCommandBuffers();bool createSyncObjects();bool createImGuiDescriptorPool();
  bool initializeImGuiRenderer();void shutdownImGuiRenderer();bool initializeEditorUi(GLFWwindow*);void shutdownEditorUi();
- bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv);
+ bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv,
+                           const render::VolumetricCloudSettings&,float elapsedSeconds);
  bool recreateSwapchain(GLFWwindow*);void cleanupSwapchain();void cleanupDepthResources();void cleanupHdrResources();void cleanupShadowResources();
  bool loadShader(const std::filesystem::path&,std::vector<std::uint32_t>&)const;
  std::uint32_t findMemoryType(std::uint32_t,VkMemoryPropertyFlags)const;VkFormat findDepthFormat()const;VkFormat findHdrFormat()const;
@@ -143,7 +148,8 @@ private:
  VkSampler shadowSampler_{VK_NULL_HANDLE};VkRenderPass shadowRenderPass_{VK_NULL_HANDLE};
  std::array<VkFramebuffer,kShadowCascadeCount> shadowFramebuffers_{};
  VkPipelineLayout shadowPipelineLayout_{VK_NULL_HANDLE};VkPipeline shadowPipeline_{VK_NULL_HANDLE};
- VkExtent2D shadowExtent_{2048,2048};
+ // Higher-resolution cascades reduce world-space texel size; PCF in basic.frag softens remaining edges.
+ VkExtent2D shadowExtent_{4096,4096};
  std::array<glm::mat4,kShadowCascadeCount> shadowViewProjections_{};
  glm::vec4 shadowCascadeSplits_{35.0F,100.0F,180.0F,300.0F};
  glm::vec4 shadowCascadeTexelWorldSize_{0.0F};

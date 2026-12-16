@@ -16,6 +16,7 @@ layout(set=0,binding=0,std140) uniform DrawData {
   vec4 lightDirectionIntensity; vec4 lightColor; vec4 cameraPosition; vec4 cameraForward;
   mat4 lightViewProjection[4]; vec4 shadowCascadeSplits; vec4 shadowCascadeTexelWorldSize;
   vec4 shadowSettings; vec4 surfaceParams;
+  vec4 shadowFilterSettings; vec4 shadowQualitySettings;
 } drawData;
 layout(set=0,binding=1) uniform sampler2DArray directionalShadowMap;
 layout(set=0,binding=2) uniform sampler2D baseColorMap;
@@ -34,20 +35,81 @@ vec3 fresnelSchlick(float c,vec3 f0){return f0+(1.0-f0)*pow(clamp(1.0-c,0.0,1.0)
 vec3 fresnelSchlickRoughness(float nDotV,vec3 f0,float roughness){
   return f0+(max(vec3(1.0-roughness),f0)-f0)*pow(clamp(1.0-nDotV,0.0,1.0),5.0);
 }
+const vec2 SHADOW_POISSON[32] = vec2[](
+  vec2(-0.613, 0.617), vec2(0.170, -0.040), vec2(-0.299, -0.791), vec2(0.645, 0.493),
+  vec2(-0.651, -0.261), vec2(0.421, -0.741), vec2(0.873, -0.151), vec2(-0.105, 0.965),
+  vec2(-0.959, 0.111), vec2(0.075, -0.412), vec2(0.512, 0.823), vec2(-0.384, 0.315),
+  vec2(0.945, 0.276), vec2(-0.817, -0.589), vec2(0.292, 0.178), vec2(-0.053, -0.982),
+  vec2(-0.446, -0.104), vec2(0.685, -0.512), vec2(0.238, 0.932), vec2(-0.775, 0.721),
+  vec2(0.994, -0.621), vec2(-0.211, -0.523), vec2(0.559, 0.035), vec2(-0.921, -0.322),
+  vec2(0.355, -0.955), vec2(0.038, 0.547), vec2(0.761, 0.704), vec2(-0.497, 0.879),
+  vec2(-0.134, 0.203), vec2(0.829, -0.892), vec2(-0.992, 0.873), vec2(0.483, -0.213)
+);
+
+float compareShadowDepth(vec2 uv, float receiverDepth, float depthBias, float layer){
+  float storedDepth=texture(directionalShadowMap,vec3(uv,layer)).r;
+  return receiverDepth-depthBias>storedDepth?1.0:0.0;
+}
+
+float samplePcf(vec2 uv,float receiverDepth,float depthBias,float layer,
+                vec2 texel,float radius,int sampleCount){
+  float shadow=0.0;
+  float totalWeight=0.0;
+  int count=clamp(sampleCount,4,32);
+  for(int i=0;i<32;++i){
+    if(i>=count)break;
+    float ring=length(SHADOW_POISSON[i]);
+    float weight=1.0-smoothstep(0.75,1.0,ring)*0.25;
+    shadow+=compareShadowDepth(uv+SHADOW_POISSON[i]*texel*radius,
+                               receiverDepth,depthBias,layer)*weight;
+    totalWeight+=weight;
+  }
+  return shadow/max(totalWeight,0.0001);
+}
+
 float sampleCascadeShadow(vec4 p,vec3 n,vec3 l,float layer){
   if(p.w<=0.0)return 0.0;
   vec3 q=p.xyz/p.w;
   vec2 uv=q.xy*0.5+0.5;
   if(q.z<=0.0||q.z>=1.0||uv.x<=0.0||uv.x>=1.0||uv.y<=0.0||uv.y>=1.0)return 0.0;
-  float depthBias=drawData.shadowSettings.y*(2.0-max(dot(n,l),0.0));
+
+  float ndotl=max(dot(n,l),0.0);
+  float depthBias=drawData.shadowSettings.y*(1.0+2.0*(1.0-ndotl));
   vec2 texel=1.0/vec2(textureSize(directionalShadowMap,0).xy);
-  float shadow=0.0;
-  for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y){
-    vec3 st=vec3(uv+vec2(x,y)*texel,layer);
-    float storedDepth=texture(directionalShadowMap,st).r;
-    shadow+=q.z-depthBias>storedDepth?1.0:0.0;
+  int filterMode=int(drawData.shadowFilterSettings.x+0.5);
+  float pcfRadius=clamp(drawData.shadowFilterSettings.y,0.0,3.0);
+  float lightSize=clamp(drawData.shadowFilterSettings.z,0.5,16.0);
+
+  if(filterMode==0){
+    return compareShadowDepth(uv,q.z,depthBias,layer);
   }
-  return shadow/9.0;
+  if(filterMode==1){
+    // A configurable Poisson PCF kernel avoids the fixed, visibly square 3x3 pattern.
+    return samplePcf(uv,q.z,depthBias,layer,texel,max(pcfRadius,0.5),
+                     int(drawData.shadowQualitySettings.x+0.5));
+  }
+
+  // PCSS blocker search. All comparisons remain manual so the pipeline does not
+  // depend on optional hardware depth-comparison filtering support.
+  int blockerSamples=clamp(int(drawData.shadowFilterSettings.w+0.5),4,32);
+  float blockerDepthSum=0.0;
+  float blockerCount=0.0;
+  float searchRadius=lightSize;
+  for(int i=0;i<32;++i){
+    if(i>=blockerSamples)break;
+    vec2 blockerUv=uv+SHADOW_POISSON[i]*texel*searchRadius;
+    float blockerDepth=texture(directionalShadowMap,vec3(blockerUv,layer)).r;
+    if(blockerDepth<q.z-depthBias){
+      blockerDepthSum+=blockerDepth;
+      blockerCount+=1.0;
+    }
+  }
+  if(blockerCount<0.5)return 0.0;
+  float averageBlockerDepth=blockerDepthSum/blockerCount;
+  float penumbraRatio=max(q.z-averageBlockerDepth,0.0)/max(averageBlockerDepth,0.0001);
+  float filterRadius=clamp(lightSize*penumbraRatio,0.75,lightSize*8.0);
+  return samplePcf(uv,q.z,depthBias,layer,texel,filterRadius,
+                   int(drawData.shadowQualitySettings.x+0.5));
 }
 float sampleShadowForCascade(int cascade,vec3 n,vec3 l){
   float texelWorldSize=drawData.shadowCascadeTexelWorldSize[cascade];

@@ -1,6 +1,8 @@
 #include "editor/EditorLayer.hpp"
+#include "scene/PrimitiveMeshes.hpp"
 
 #include <imgui.h>
+#include <GLFW/glfw3.h>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -12,22 +14,25 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <shlobj.h>
 
 namespace rage {
 namespace {
 
-constexpr ImGuiWindowFlags Panel =
-  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
-  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
+constexpr ImGuiWindowFlags Panel = ImGuiWindowFlags_NoCollapse;
 
 constexpr float kPi = 3.14159265358979323846F;
 
@@ -340,15 +345,18 @@ bool pointInQuad(const ImVec2& point, const std::array<ImVec2, 4>& quad) {
   return true;
 }
 
-std::optional<std::filesystem::path> chooseObjFile() {
+std::optional<std::filesystem::path> chooseModelFile() {
   std::array<wchar_t, 32768> filename{};
-  const wchar_t filter[] = L"Wavefront OBJ (*.obj)\0*.obj\0All files (*.*)\0*.*\0\0";
+  const wchar_t filter[] =
+    L"RAGE supported 3D models (*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.vrml;*.x3d;*.x3dv;*.3ds;*.stl;*.ply;*.3mf)\0"
+    L"*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.vrml;*.x3d;*.x3dv;*.3ds;*.stl;*.ply;*.3mf\0"
+    L"All files (*.*)\0*.*\0\0";
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
   dialog.lpstrFilter = filter;
   dialog.lpstrFile = filename.data();
   dialog.nMaxFile = static_cast<DWORD>(filename.size());
-  dialog.lpstrTitle = L"Import a 3D model into RAGE";
+  dialog.lpstrTitle = L"Import a 3D model or scene into RAGE";
   dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
   if (!GetOpenFileNameW(&dialog)) return std::nullopt;
   return std::filesystem::path(filename.data());
@@ -369,6 +377,70 @@ std::optional<std::filesystem::path> chooseEnvironmentHdrFile() {
   return std::filesystem::path(filename.data());
 }
 
+std::optional<std::filesystem::path> chooseProjectManifestFile() {
+  std::array<wchar_t, 32768> filename{};
+  const wchar_t filter[] = L"RAGE Project (RAGEProject.json)\0RAGEProject.json\0JSON files (*.json)\0*.json\0\0";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.lpstrFilter = filter;
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.lpstrTitle = L"Open a RAGE project";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+  return std::filesystem::path(filename.data());
+}
+
+std::optional<std::filesystem::path> chooseProjectParentFolder() {
+  BROWSEINFOW info{};
+  info.lpszTitle = L"Choose where RAGE should create the project";
+  info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&info);
+  if (!selected) return std::nullopt;
+  std::array<wchar_t, MAX_PATH> folder{};
+  const bool ok = SHGetPathFromIDListW(selected, folder.data()) == TRUE;
+  CoTaskMemFree(selected);
+  if (!ok) return std::nullopt;
+  return std::filesystem::path(folder.data());
+}
+
+std::optional<std::filesystem::path> chooseWaveFile() {
+  std::array<wchar_t, 32768> filename{};
+  const wchar_t filter[] = L"WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0\0";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.lpstrFilter = filter;
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.lpstrTitle = L"Import a WAV audio asset";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+  return std::filesystem::path(filename.data());
+}
+
+std::optional<std::filesystem::path> chooseLuaFile() {
+  std::array<wchar_t, 32768> filename{};
+  const wchar_t filter[] = L"Lua scripts (*.lua)\0*.lua\0All files (*.*)\0*.*\0\0";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.lpstrFilter = filter;
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.lpstrTitle = L"Assign a Lua script to this entity";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+  return std::filesystem::path(filename.data());
+}
+
+std::string safeScriptStem(std::string name) {
+  for (char& value : name) {
+    const unsigned char ch = static_cast<unsigned char>(value);
+    if (!(std::isalnum(ch) || value == '_' || value == '-')) value = '_';
+  }
+  if (name.empty()) name = "Entity";
+  return name;
+}
+
 struct GizmoAxisVisual {
   glm::vec3 worldAxis{0.0F};
   ImVec2 end{0.0F, 0.0F};
@@ -380,29 +452,44 @@ struct GizmoAxisVisual {
 
 bool EditorLayer::initialize() {
   if (initialized_) return true;
-  try {
-    for (const auto* path : {
-      "Assets/Scenes", "Assets/Meshes", "Assets/Materials", "Assets/Textures",
-      "Assets/Shaders", "Assets/Audio", "Assets/Atmosphere", "Assets/Models",
-      "Assets/Scripts", "Assets/Presets", "Assets/Environment"
-    }) {
-      std::filesystem::create_directories(path);
-    }
-  } catch (const std::filesystem::filesystem_error&) {
-    statusMessage_ = "Could not create Assets folders";
-    return false;
-  }
   setTheme();
+  ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+  const char* profile = std::getenv("USERPROFILE");
+  const std::filesystem::path defaultRoot = profile && *profile
+    ? std::filesystem::path(profile) / "Documents" / "RAGE Projects"
+    : std::filesystem::current_path() / "RAGE Projects";
+  const std::string defaultPath = defaultRoot.string();
+  std::copy_n(defaultPath.c_str(), std::min(defaultPath.size(), newProjectLocation_.size() - 1U),
+              newProjectLocation_.data());
+  const char defaultName[] = "MyFirstGame";
+  std::copy_n(defaultName, sizeof(defaultName), newProjectName_.data());
+  loadRecentProjects();
+  projectManagerOpen_ = true;
+  projectLoaded_ = false;
   initialized_ = true;
   return true;
 }
 
-void EditorLayer::render(Scene& scene, const Camera& camera) {
+void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio, ScriptSystem& scripts) {
   if (!initialized_) return;
+  ImGui::GetIO().FontGlobalScale = uiScale_;
   const ImGuiIO& io = ImGui::GetIO();
   const ImVec2 display = io.DisplaySize;
+  if (projectManagerOpen_ || !projectLoaded_) {
+    viewportRect_ = glm::vec4(0.0F);
+    viewportHovered_ = false;
+    viewportAspect_ = display.x / std::max(display.y, 1.0F);
+    renderProjectManager(scene);
+    ImGui::Render();
+    return;
+  }
 
   if (!io.WantCaptureKeyboard && !io.WantTextInput && io.KeyCtrl) {
+    if (ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+      saveScene(scene);
+      saveProjectSettings();
+      saveUiCanvas();
+    }
     const bool undoPressed = ImGui::IsKeyPressed(ImGuiKey_Z, false) && !io.KeyShift;
     const bool redoPressed = ImGui::IsKeyPressed(ImGuiKey_Y, false) ||
                              (ImGui::IsKeyPressed(ImGuiKey_Z, false) && io.KeyShift);
@@ -433,6 +520,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera) {
     return;
   }
 
+  ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
   const float top = 44.0F;
   const float bottom = std::clamp(display.y * 0.25F, 170.0F, 245.0F);
   const float left = std::clamp(display.x * 0.18F, 220.0F, 285.0F);
@@ -447,52 +535,510 @@ void EditorLayer::render(Scene& scene, const Camera& camera) {
     selectionInitialized_ = true;
   }
 
-  renderToolbar(scene);
-  renderHierarchy(scene, left, viewportHeight);
+  renderToolbar(scene, audio);
+  renderHierarchy(scene, audio, scripts, left, viewportHeight);
   renderInspector(scene, right, viewportHeight, display.x - right);
   renderViewport(scene, camera, left, top, viewportWidth, viewportHeight);
   renderContentBrowser(scene, left, display.y - bottom, viewportWidth, bottom);
+  if (uiDesignerVisible_) renderUiDesigner();
+  if (scriptEditorVisible_) renderScriptEditor(scene, scripts);
   ImGui::Render();
 }
 
-void EditorLayer::renderToolbar(Scene& scene) {
+std::filesystem::path EditorLayer::recentProjectsFile() const {
+  const char* appData = std::getenv("APPDATA");
+  const std::filesystem::path root = appData && *appData
+    ? std::filesystem::path(appData) / "RAGE"
+    : std::filesystem::current_path() / ".rage";
+  return root / "recent_projects.txt";
+}
+
+void EditorLayer::loadRecentProjects() {
+  recentProjects_.clear();
+  try {
+    const auto file = recentProjectsFile();
+    if (!std::filesystem::exists(file)) return;
+    std::ifstream input(file, std::ios::binary);
+    std::string line;
+    while (std::getline(input, line)) {
+      if (line.empty()) continue;
+      const std::filesystem::path manifest(line);
+      if (std::filesystem::is_regular_file(manifest) &&
+          std::find(recentProjects_.begin(), recentProjects_.end(), manifest) == recentProjects_.end()) {
+        recentProjects_.push_back(manifest);
+      }
+      if (recentProjects_.size() >= 12U) break;
+    }
+  } catch (const std::filesystem::filesystem_error&) {
+    projectManagerStatus_ = "Some recent project paths could not be read.";
+  }
+}
+
+void EditorLayer::saveRecentProjects() const {
+  try {
+    const auto file = recentProjectsFile();
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    for (const auto& path : recentProjects_) output << path.string() << '\n';
+  } catch (const std::filesystem::filesystem_error&) {
+    // Recent-project persistence is best-effort and must not prevent project opening.
+  }
+}
+
+void EditorLayer::addRecentProject(const std::filesystem::path& manifestPath) {
+  std::error_code error;
+  const auto canonical = std::filesystem::weakly_canonical(manifestPath, error);
+  const auto normalized = error ? std::filesystem::absolute(manifestPath) : canonical;
+  recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), normalized),
+                        recentProjects_.end());
+  recentProjects_.insert(recentProjects_.begin(), normalized);
+  if (recentProjects_.size() > 10U) recentProjects_.resize(10U);
+  saveRecentProjects();
+}
+
+bool EditorLayer::createNewProject(Scene& scene) {
+  const std::string projectName(newProjectName_.data());
+  const std::string location(newProjectLocation_.data());
+  if (projectName.empty() || location.empty()) {
+    projectManagerStatus_ = "Enter a project name and a destination folder.";
+    return false;
+  }
+  if (projectName.find_first_of("<>:\"/\\|?*") != std::string::npos ||
+      projectName == "." || projectName == "..") {
+    projectManagerStatus_ = "Project name contains characters that Windows does not allow in folder names.";
+    return false;
+  }
+
+  try {
+    const auto root = std::filesystem::absolute(std::filesystem::path(location) / projectName);
+    if (std::filesystem::exists(root) && !std::filesystem::is_empty(root)) {
+      projectManagerStatus_ = "The destination already exists and is not empty. Choose another name or folder.";
+      return false;
+    }
+    for (const auto* folder : {
+      "Assets/Scenes", "Assets/Models", "Assets/Meshes", "Assets/Materials",
+      "Assets/Textures", "Assets/Shaders", "Assets/Audio", "Assets/Effects",
+      "Assets/Atmosphere", "Assets/Scripts", "Assets/UI", "Assets/Presets",
+      "Assets/Environment", "Config", "Builds", "Cache"
+    }) std::filesystem::create_directories(root / folder);
+
+    const auto manifest = root / "RAGEProject.json";
+    nlohmann::json project{
+      {"schemaVersion", 1},
+      {"name", projectName},
+      {"engineVersion", "0.21.0"},
+      {"startupScene", "Assets/Scenes/Main.ragescene"}
+    };
+    {
+      std::ofstream output(manifest, std::ios::binary | std::ios::trunc);
+      output << project.dump(2);
+      if (!output) throw std::runtime_error("Could not write RAGEProject.json.");
+    }
+
+    scene.restore(SceneSnapshot{});
+    auto& cube = scene.createEntity("Cube", EntityKind::Mesh);
+    cube.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
+    cube.meshRenderer->assetPath = "builtin://Cube";
+    const std::uint64_t startupCubeId = cube.id;
+    auto& light = scene.createEntity("Directional Light", EntityKind::DirectionalLight);
+    light.directionalLight->direction = {-0.4F, -1.0F, -0.3F};
+    const auto sceneFile = root / "Assets/Scenes/Main.ragescene";
+    std::string sceneError;
+    if (!scene.save(sceneFile, &sceneError)) {
+      projectManagerStatus_ = "Project folder was created, but its startup scene could not be saved: " + sceneError;
+      return false;
+    }
+    activeProjectPath_ = root;
+    scenePath_ = sceneFile.string();
+    uiCanvas_ = UiCanvas{};
+    uiDesignerVisible_ = false;
+    projectLoaded_ = true;
+    projectManagerOpen_ = false;
+    selectedEntity_ = startupCubeId;
+    selectionInitialized_ = true;
+    undoHistory_.clear();
+    redoHistory_.clear();
+    shadowSettings_ = render::ShadowSettings{};
+    screenSpaceSettings_ = render::ScreenSpaceSettings{};
+    exposureEv_ = 0.0F;
+    uiScale_ = 1.0F;
+    audioPreviewVolume_ = 0.8F;
+    audioPreviewPath_.clear();
+    audioLooping_ = false;
+    saveProjectSettings();
+    saveUiCanvas();
+    addRecentProject(manifest);
+    projectManagerStatus_.clear();
+    statusMessage_ = "Created project " + projectName;
+    return true;
+  } catch (const std::exception& exception) {
+    projectManagerStatus_ = "Project creation failed: " + std::string(exception.what());
+    return false;
+  }
+}
+
+bool EditorLayer::openProject(Scene& scene, const std::filesystem::path& manifestPath) {
+  try {
+    if (!std::filesystem::is_regular_file(manifestPath)) {
+      projectManagerStatus_ = "Selected file is not a RAGE project manifest.";
+      return false;
+    }
+    std::ifstream input(manifestPath, std::ios::binary);
+    nlohmann::json project;
+    input >> project;
+    if (!project.is_object() || !project.contains("startupScene")) {
+      projectManagerStatus_ = "This project manifest is invalid or belongs to an unsupported format.";
+      return false;
+    }
+    const auto root = std::filesystem::absolute(manifestPath.parent_path());
+    const std::string startupScene = project.value("startupScene", std::string("Assets/Scenes/Main.ragescene"));
+    const auto sceneFile = root / std::filesystem::path(startupScene);
+    std::filesystem::create_directories(sceneFile.parent_path());
+    scene.restore(SceneSnapshot{});
+    if (std::filesystem::exists(sceneFile)) {
+      std::string sceneError;
+      if (!scene.load(sceneFile, &sceneError)) {
+        projectManagerStatus_ = "Could not load the startup scene: " + sceneError;
+        return false;
+      }
+    } else {
+      auto& cube = scene.createEntity("Cube", EntityKind::Mesh);
+      cube.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
+      cube.meshRenderer->assetPath = "builtin://Cube";
+      scene.createEntity("Directional Light", EntityKind::DirectionalLight);
+      std::string sceneError;
+      if (!scene.save(sceneFile, &sceneError)) {
+        projectManagerStatus_ = "Startup scene is missing and could not be created: " + sceneError;
+        return false;
+      }
+    }
+    activeProjectPath_ = root;
+    scenePath_ = sceneFile.string();
+    loadUiCanvas();
+    uiDesignerVisible_ = false;
+    projectLoaded_ = true;
+    projectManagerOpen_ = false;
+    selectedEntity_ = scene.entities().empty() ? 0 : scene.entities().front().id;
+    selectionInitialized_ = true;
+    undoHistory_.clear();
+    redoHistory_.clear();
+    shadowSettings_ = render::ShadowSettings{};
+    screenSpaceSettings_ = render::ScreenSpaceSettings{};
+    exposureEv_ = 0.0F;
+    uiScale_ = 1.0F;
+    audioPreviewVolume_ = 0.8F;
+    audioPreviewPath_.clear();
+    audioLooping_ = false;
+    loadProjectSettings();
+    addRecentProject(manifestPath);
+    projectManagerStatus_.clear();
+    statusMessage_ = "Opened project " + project.value("name", root.filename().string());
+    return true;
+  } catch (const std::exception& exception) {
+    projectManagerStatus_ = "Could not open project: " + std::string(exception.what());
+    return false;
+  }
+}
+
+void EditorLayer::saveProjectSettings() {
+  if (!projectLoaded_ || activeProjectPath_.empty()) return;
+  try {
+    nlohmann::json settings{
+      {"version", 1},
+      {"exposureEv", exposureEv_},
+      {"uiScale", uiScale_},
+      {"audioPreviewVolume", audioPreviewVolume_},
+      {"shadows", {
+        {"maxDistance", shadowSettings_.maxDistance},
+        {"splitLambda", shadowSettings_.splitLambda},
+        {"cascadeBlend", shadowSettings_.cascadeBlend},
+        {"depthBias", shadowSettings_.depthBias},
+        {"normalBias", shadowSettings_.normalBias},
+        {"qualityPreset", static_cast<std::uint32_t>(shadowSettings_.qualityPreset)},
+        {"filter", static_cast<std::uint32_t>(shadowSettings_.filter)},
+        {"customResolution", shadowSettings_.customResolution},
+        {"pcfRadius", shadowSettings_.pcfRadius},
+        {"pcssLightSize", shadowSettings_.pcssLightSize},
+        {"pcssBlockerSamples", shadowSettings_.pcssBlockerSamples},
+        {"pcssFilterSamples", shadowSettings_.pcssFilterSamples},
+        {"debugCascadeColors", shadowSettings_.debugCascadeColors}
+      }},
+      {"screenSpace", {
+        {"reflectionsEnabled", screenSpaceSettings_.reflectionsEnabled},
+        {"indirectLightingEnabled", screenSpaceSettings_.indirectLightingEnabled},
+        {"reflectionMaxDistance", screenSpaceSettings_.reflectionMaxDistance},
+        {"reflectionThickness", screenSpaceSettings_.reflectionThickness},
+        {"indirectRadiusPixels", screenSpaceSettings_.indirectRadiusPixels},
+        {"reflectionStrength", screenSpaceSettings_.reflectionStrength},
+        {"indirectStrength", screenSpaceSettings_.indirectStrength},
+        {"indirectHistoryWeight", screenSpaceSettings_.indirectHistoryWeight}
+      }},
+      {"clouds", {
+        {"enabled", cloudSettings_.enabled},
+        {"quality", static_cast<std::uint32_t>(cloudSettings_.quality)},
+        {"coverage", cloudSettings_.coverage},
+        {"density", cloudSettings_.density},
+        {"baseAltitude", cloudSettings_.baseAltitude},
+        {"thickness", cloudSettings_.thickness},
+        {"windSpeed", cloudSettings_.windSpeed},
+        {"windDirection", {cloudSettings_.windDirection.x, cloudSettings_.windDirection.y}},
+        {"detailScale", cloudSettings_.detailScale},
+        {"silverLining", cloudSettings_.silverLining},
+        {"ambientMultiplier", cloudSettings_.ambientMultiplier}
+      }}
+    };
+    const auto file = activeProjectPath_ / "Config" / "EditorSettings.json";
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    output << settings.dump(2);
+    if (!output) statusMessage_ = "Could not save project editor settings.";
+    else statusMessage_ = "Project editor settings saved.";
+  } catch (const std::exception& exception) {
+    statusMessage_ = "Settings save failed: " + std::string(exception.what());
+  }
+}
+
+void EditorLayer::loadProjectSettings() {
+  if (activeProjectPath_.empty()) return;
+  const auto file = activeProjectPath_ / "Config" / "EditorSettings.json";
+  if (!std::filesystem::is_regular_file(file)) return;
+  try {
+    std::ifstream input(file, std::ios::binary);
+    nlohmann::json settings;
+    input >> settings;
+    exposureEv_ = std::clamp(settings.value("exposureEv", 0.0F), -5.0F, 5.0F);
+    uiScale_ = std::clamp(settings.value("uiScale", 1.0F), 0.75F, 1.5F);
+    audioPreviewVolume_ = std::clamp(settings.value("audioPreviewVolume", 0.8F), 0.0F, 1.0F);
+    const auto shadow = settings.value("shadows", nlohmann::json::object());
+    shadowSettings_.maxDistance = shadow.value("maxDistance", shadowSettings_.maxDistance);
+    shadowSettings_.splitLambda = shadow.value("splitLambda", shadowSettings_.splitLambda);
+    shadowSettings_.cascadeBlend = shadow.value("cascadeBlend", shadowSettings_.cascadeBlend);
+    shadowSettings_.depthBias = shadow.value("depthBias", shadowSettings_.depthBias);
+    shadowSettings_.normalBias = shadow.value("normalBias", shadowSettings_.normalBias);
+    shadowSettings_.qualityPreset = static_cast<render::ShadowQualityPreset>(
+      shadow.value("qualityPreset", static_cast<std::uint32_t>(shadowSettings_.qualityPreset)));
+    shadowSettings_.filter = static_cast<render::ShadowFilter>(
+      shadow.value("filter", static_cast<std::uint32_t>(shadowSettings_.filter)));
+    shadowSettings_.customResolution = shadow.value("customResolution", shadowSettings_.customResolution);
+    shadowSettings_.pcfRadius = shadow.value("pcfRadius", shadowSettings_.pcfRadius);
+    shadowSettings_.pcssLightSize = shadow.value("pcssLightSize", shadowSettings_.pcssLightSize);
+    shadowSettings_.pcssBlockerSamples = shadow.value("pcssBlockerSamples", shadowSettings_.pcssBlockerSamples);
+    shadowSettings_.pcssFilterSamples = shadow.value("pcssFilterSamples", shadowSettings_.pcssFilterSamples);
+    shadowSettings_.debugCascadeColors = shadow.value("debugCascadeColors", shadowSettings_.debugCascadeColors);
+    shadowSettings_ = render::sanitizeShadowSettings(shadowSettings_);
+    const auto effects = settings.value("screenSpace", nlohmann::json::object());
+    screenSpaceSettings_.reflectionsEnabled = effects.value("reflectionsEnabled", screenSpaceSettings_.reflectionsEnabled);
+    screenSpaceSettings_.indirectLightingEnabled = effects.value("indirectLightingEnabled", screenSpaceSettings_.indirectLightingEnabled);
+    screenSpaceSettings_.reflectionMaxDistance = effects.value("reflectionMaxDistance", screenSpaceSettings_.reflectionMaxDistance);
+    screenSpaceSettings_.reflectionThickness = effects.value("reflectionThickness", screenSpaceSettings_.reflectionThickness);
+    screenSpaceSettings_.indirectRadiusPixels = effects.value("indirectRadiusPixels", screenSpaceSettings_.indirectRadiusPixels);
+    screenSpaceSettings_.reflectionStrength = effects.value("reflectionStrength", screenSpaceSettings_.reflectionStrength);
+    screenSpaceSettings_.indirectStrength = effects.value("indirectStrength", screenSpaceSettings_.indirectStrength);
+    screenSpaceSettings_.indirectHistoryWeight = effects.value("indirectHistoryWeight", screenSpaceSettings_.indirectHistoryWeight);
+    screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings_);
+    const auto clouds = settings.value("clouds", nlohmann::json::object());
+    cloudSettings_.enabled = clouds.value("enabled", cloudSettings_.enabled);
+    cloudSettings_.quality = static_cast<render::CloudQuality>(
+      clouds.value("quality", static_cast<std::uint32_t>(cloudSettings_.quality)));
+    cloudSettings_.coverage = clouds.value("coverage", cloudSettings_.coverage);
+    cloudSettings_.density = clouds.value("density", cloudSettings_.density);
+    cloudSettings_.baseAltitude = clouds.value("baseAltitude", cloudSettings_.baseAltitude);
+    cloudSettings_.thickness = clouds.value("thickness", cloudSettings_.thickness);
+    cloudSettings_.windSpeed = clouds.value("windSpeed", cloudSettings_.windSpeed);
+    const auto wind = clouds.value("windDirection", nlohmann::json::array({0.72F, 0.38F}));
+    if (wind.is_array() && wind.size() == 2) {
+      cloudSettings_.windDirection = {wind[0].get<float>(), wind[1].get<float>()};
+    }
+    cloudSettings_.detailScale = clouds.value("detailScale", cloudSettings_.detailScale);
+    cloudSettings_.silverLining = clouds.value("silverLining", cloudSettings_.silverLining);
+    cloudSettings_.ambientMultiplier = clouds.value("ambientMultiplier", cloudSettings_.ambientMultiplier);
+    cloudSettings_ = render::sanitizeCloudSettings(cloudSettings_);
+  } catch (const std::exception& exception) {
+    projectManagerStatus_ = "Project settings could not be read: " + std::string(exception.what());
+  }
+}
+
+void EditorLayer::renderProjectManager(Scene& scene) {
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  ImDrawList* background = ImGui::GetBackgroundDrawList();
+  background->AddRectFilled({0.0F, 0.0F}, display, IM_COL32(10, 12, 20, 255));
+  ImGui::SetNextWindowPos({display.x * 0.5F, display.y * 0.5F}, ImGuiCond_Always, {0.5F, 0.5F});
+  ImGui::SetNextWindowSize({std::min(display.x - 40.0F, 900.0F),
+                            std::min(display.y - 40.0F, 650.0F)}, ImGuiCond_Always);
+  ImGui::Begin("RAGE Project Manager", nullptr,
+               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+               ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextColored({0.72F, 0.60F, 1.0F, 1.0F}, "RAGE ENGINE");
+  ImGui::SameLine();
+  ImGui::TextDisabled("PC EDITION  |  PROJECT LAUNCHER");
+  ImGui::Separator();
+
+  if (ImGui::BeginTabBar("ProjectManagerTabs")) {
+    if (ImGui::BeginTabItem("Create Project")) {
+      ImGui::TextWrapped("Create a clean, isolated RAGE project with its own Assets, Config, Builds and Cache folders.");
+      ImGui::Spacing();
+      ImGui::TextUnformatted("PROJECT NAME");
+      ImGui::SetNextItemWidth(-1.0F);
+      ImGui::InputText("##NewProjectName", newProjectName_.data(), newProjectName_.size());
+      ImGui::TextUnformatted("LOCATION");
+      ImGui::SetNextItemWidth(-110.0F);
+      ImGui::InputText("##NewProjectLocation", newProjectLocation_.data(), newProjectLocation_.size());
+      ImGui::SameLine();
+      if (ImGui::Button("Browse...")) {
+        if (const auto folder = chooseProjectParentFolder()) {
+          const std::string path = folder->string();
+          std::fill(newProjectLocation_.begin(), newProjectLocation_.end(), '\0');
+          std::copy_n(path.c_str(), std::min(path.size(), newProjectLocation_.size() - 1U),
+                      newProjectLocation_.data());
+        }
+      }
+      ImGui::Spacing();
+      if (ImGui::Button("CREATE PROJECT", {-1.0F, 38.0F})) createNewProject(scene);
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Open Project")) {
+      ImGui::TextWrapped("Choose the RAGEProject.json manifest inside an existing project.");
+      if (ImGui::Button("OPEN EXISTING PROJECT...", {-1.0F, 38.0F})) {
+        if (const auto file = chooseProjectManifestFile()) openProject(scene, *file);
+      }
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Recent Projects")) {
+      if (recentProjects_.empty()) ImGui::TextDisabled("No recent projects yet.");
+      if (ImGui::BeginChild("RecentProjectList", {0.0F, 360.0F}, true)) {
+        for (const auto& manifest : recentProjects_) {
+          const std::string label = manifest.parent_path().filename().string() +
+                                    "##" + manifest.string();
+          if (ImGui::Selectable(label.c_str(), false)) openProject(scene, manifest);
+          ImGui::TextDisabled("%s", manifest.parent_path().string().c_str());
+        }
+      }
+      ImGui::EndChild();
+      if (ImGui::Button("Refresh Recent Projects")) loadRecentProjects();
+      ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+  }
+  if (!projectManagerStatus_.empty()) {
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", projectManagerStatus_.c_str());
+  }
+  ImGui::End();
+}
+
+void EditorLayer::renderToolbar(Scene& scene, AudioSystem& audio) {
   const ImVec2 display = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowPos({0.0F, 0.0F});
   ImGui::SetNextWindowSize({display.x, 42.0F});
   ImGui::Begin("RAGE Main Toolbar", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-  ImGui::TextColored({0.70F, 0.58F, 1.0F, 1.0F}, "RAGE");
-  ImGui::SameLine();
-  ImGui::TextDisabled("ENGINE");
-  ImGui::SameLine(116.0F);
-  ImGui::TextDisabled("SCENE");
-  ImGui::SameLine();
-  if (ImGui::Button("Save Scene")) saveScene(scene);
-  ImGui::SameLine();
-  if (ImGui::Button("Load Scene")) loadScene(scene);
-  ImGui::SameLine();
-  ImGui::TextDisabled("| %s", scenePath_.c_str());
-  ImGui::SameLine(display.x - 210.0F);
-  ImGui::TextDisabled("VULKAN | PC WORKSPACE");
+               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+               ImGuiWindowFlags_MenuBar);
+  if (ImGui::BeginMenuBar()) {
+    ImGui::TextColored({0.70F, 0.58F, 1.0F, 1.0F}, "RAGE");
+    ImGui::SameLine();
+    if (ImGui::BeginMenu("File")) {
+      if (ImGui::MenuItem("Save Scene", "Ctrl+S")) saveScene(scene);
+      if (ImGui::MenuItem("Reload Scene")) loadScene(scene);
+      ImGui::Separator();
+      if (ImGui::MenuItem("Project Manager")) {
+        saveScene(scene);
+        saveProjectSettings();
+        saveUiCanvas();
+        audio.stop();
+        projectManagerOpen_ = true;
+        projectLoaded_ = false;
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Exit")) {
+        // Close the application through GLFW; Engine performs the normal save path.
+        if (GLFWwindow* window = glfwGetCurrentContext())
+          glfwSetWindowShouldClose(window, GLFW_TRUE);
+      }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+      const bool canUndo = !undoHistory_.empty();
+      const bool canRedo = !redoHistory_.empty();
+      if (ImGui::MenuItem("Undo", "Ctrl+Z", false, canUndo)) {
+        EditorCommand command = std::move(undoHistory_.back());
+        undoHistory_.pop_back();
+        applySceneSnapshot(scene, command.before);
+        redoHistory_.push_back(std::move(command));
+      }
+      if (ImGui::MenuItem("Redo", "Ctrl+Y", false, canRedo)) {
+        EditorCommand command = std::move(redoHistory_.back());
+        redoHistory_.pop_back();
+        applySceneSnapshot(scene, command.after);
+        undoHistory_.push_back(std::move(command));
+      }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Project")) {
+      if (ImGui::MenuItem("Save All")) {
+        saveScene(scene);
+        saveProjectSettings();
+        saveUiCanvas();
+      }
+      if (ImGui::MenuItem("Open Project Folder")) {
+        try {
+          const std::string command = "explorer \"" + activeProjectPath_.string() + "\"";
+          std::system(command.c_str());
+        } catch (...) {
+          statusMessage_ = "Could not open the project folder.";
+        }
+      }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Window")) {
+      if (ImGui::MenuItem("UI Designer")) uiDesignerVisible_ = true;
+      if (ImGui::MenuItem("Lua Script Editor", nullptr, scriptEditorVisible_))
+        scriptEditorVisible_ = true;
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help")) {
+      ImGui::TextDisabled("RAGE Engine PC Edition 0.21");
+      ImGui::TextDisabled("Vulkan renderer | C++20 | Lua 5.4");
+      ImGui::TextDisabled("Project-based 2D / 3D game engine");
+      ImGui::EndMenu();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("| %s", scenePath_.c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("VULKAN | PC WORKSPACE");
+    ImGui::EndMenuBar();
+  }
   ImGui::End();
 }
 
-void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
-  ImGui::SetNextWindowPos({0.0F, 44.0F});
-  ImGui::SetNextWindowSize({width, height});
+void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, ScriptSystem& scripts, float width, float height) {
+  ImGui::SetNextWindowPos({0.0F, 44.0F}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::Begin("Workspace", nullptr, Panel);
   ImGui::TextDisabled("PROJECT / MAIN SCENE");
   ImGui::Separator();
 
   if (ImGui::BeginTabBar("RAGE Workspace Tabs")) {
     if (ImGui::BeginTabItem("OBJECTS")) {
-      if (ImGui::Button("+ Cube", {width * 0.46F, 28.0F})) {
-        const SceneSnapshot before = scene.snapshot();
-        auto& entity = scene.createEntity("Cube", EntityKind::Mesh);
-        selectedEntity_ = entity.id;
-        recordCommand(scene, before, "Create entity with Mesh Renderer");
-        statusMessage_ = "Cube created";
+      if (ImGui::Button("+ Primitive", {width * 0.46F, 28.0F})) ImGui::OpenPopup("RAGE Primitive Catalog");
+      if (ImGui::BeginPopup("RAGE Primitive Catalog")) {
+        const auto addPrimitive = [&](PrimitiveType type) {
+          const SceneSnapshot before = scene.snapshot();
+          auto& entity = scene.createEntity(primitiveName(type), EntityKind::Mesh);
+          entity.meshRenderer->geometry = createPrimitiveGeometry(type);
+          entity.meshRenderer->assetPath = std::string("builtin://") + primitiveName(type);
+          selectedEntity_ = entity.id;
+          recordCommand(scene, before, std::string("Create ") + primitiveName(type));
+          statusMessage_ = std::string(primitiveName(type)) + " created";
+          ImGui::CloseCurrentPopup();
+        };
+        if (ImGui::MenuItem("Cube")) addPrimitive(PrimitiveType::Cube);
+        if (ImGui::MenuItem("Plane")) addPrimitive(PrimitiveType::Plane);
+        if (ImGui::MenuItem("UV Sphere")) addPrimitive(PrimitiveType::UvSphere);
+        if (ImGui::MenuItem("Cylinder")) addPrimitive(PrimitiveType::Cylinder);
+        if (ImGui::MenuItem("Cone")) addPrimitive(PrimitiveType::Cone);
+        if (ImGui::MenuItem("Torus")) addPrimitive(PrimitiveType::Torus);
+        ImGui::EndPopup();
       }
       ImGui::SameLine();
       if (ImGui::Button("+ Empty", {width * 0.46F, 28.0F})) {
@@ -598,8 +1144,138 @@ void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
     }
 
     if (ImGui::BeginTabItem("SCRIPTS")) {
-      ImGui::TextDisabled("SCRIPT WORKSPACE");
-      ImGui::TextWrapped("Script components and runtime bindings are the next engine layer.");
+      ImGui::TextDisabled("LUA 5.4 | ENTITY BEHAVIOURS");
+      Entity* scriptTarget = scene.findEntity(selectedEntity_);
+      if (!scriptTarget) {
+        ImGui::TextWrapped("Select an entity in the hierarchy to attach or edit its behaviour.");
+      } else {
+        ImGui::Text("Target: %s  (ID %llu)", scriptTarget->name.c_str(),
+                    static_cast<unsigned long long>(scriptTarget->id));
+        bool hasScript = scriptTarget->script.has_value();
+        if (ImGui::Checkbox("Script Component", &hasScript)) {
+          if (hasScript) {
+            scriptTarget->script.emplace();
+            scriptTarget->script->enabled = true;
+          } else {
+            scriptTarget->script.reset();
+            scripts.detach(scriptTarget->id);
+          }
+          saveScene(scene);
+        }
+
+        if (!scriptTarget->script || scriptTarget->script->assetPath.empty()) {
+          ImGui::TextWrapped("Attach a Lua file to give this entity its own lifecycle and transformation API.");
+          if (ImGui::Button("CREATE LUA SCRIPT", {-1.0F, 32.0F})) {
+            try {
+              const auto folder = activeProjectPath_ / "Assets" / "Scripts";
+              std::filesystem::create_directories(folder);
+              std::string stem = safeScriptStem(scriptTarget->name);
+              auto path = folder / (stem + ".lua");
+              unsigned int suffix = 1;
+              while (std::filesystem::exists(path)) {
+                path = folder / (stem + "_" + std::to_string(suffix++) + ".lua");
+              }
+              std::ofstream output(path, std::ios::binary | std::ios::trunc);
+              output << "-- RAGE Engine Lua 5.4 behaviour\n"
+                        "-- Available API: rage.log, rage.delta_time(), rage.entity.*\n\n"
+                        "function on_create()\n"
+                        "    rage.log(\"Created: \" .. rage.entity.get_name())\n"
+                        "end\n\n"
+                        "function on_update(dt)\n"
+                        "    -- Example: rage.entity.translate(0, 0, 1.0 * dt)\n"
+                        "end\n\n"
+                        "function on_destroy()\n"
+                        "    rage.log(\"Destroyed: \" .. rage.entity.get_name())\n"
+                        "end\n";
+              if (!output) throw std::runtime_error("Could not write Lua script file.");
+              scriptTarget->script.emplace();
+              scriptTarget->script->assetPath = std::filesystem::absolute(path).string();
+              scriptTarget->script->enabled = true;
+              saveScene(scene);
+              scriptEditorPath_ = path;
+              std::ifstream input(path, std::ios::binary);
+              const std::string source((std::istreambuf_iterator<char>(input)),
+                                       std::istreambuf_iterator<char>());
+              std::fill(scriptEditorBuffer_.begin(), scriptEditorBuffer_.end(), '\0');
+              std::copy_n(source.c_str(), std::min(source.size(), scriptEditorBuffer_.size() - 1U),
+                          scriptEditorBuffer_.data());
+              scriptEditorVisible_ = true;
+              statusMessage_ = "Created Lua behaviour " + path.filename().string();
+            } catch (const std::exception& exception) {
+              statusMessage_ = "Lua script creation failed: " + std::string(exception.what());
+            }
+          }
+          if (ImGui::Button("ASSIGN EXISTING LUA FILE...", {-1.0F, 28.0F})) {
+            if (const auto selectedFile = chooseLuaFile()) {
+              try {
+                const auto folder = activeProjectPath_ / "Assets" / "Scripts";
+                std::filesystem::create_directories(folder);
+                auto destination = folder / selectedFile->filename();
+                if (std::filesystem::exists(destination)) {
+                  unsigned int suffix = 1;
+                  const auto stem = selectedFile->stem().string();
+                  do { destination = folder / (stem + "_" + std::to_string(suffix++) + ".lua"); }
+                  while (std::filesystem::exists(destination));
+                }
+                std::filesystem::copy_file(*selectedFile, destination);
+                scriptTarget->script.emplace();
+                scriptTarget->script->assetPath = std::filesystem::absolute(destination).string();
+                scriptTarget->script->enabled = true;
+                saveScene(scene);
+                statusMessage_ = "Assigned " + destination.filename().string();
+              } catch (const std::exception& exception) {
+                statusMessage_ = "Could not assign Lua script: " + std::string(exception.what());
+              }
+            }
+          }
+        } else {
+          ImGui::TextWrapped("%s", scriptTarget->script->assetPath.c_str());
+          ImGui::Checkbox("Enabled", &scriptTarget->script->enabled);
+          const ScriptStatus* runtimeStatus = scripts.status(scriptTarget->id);
+          if (runtimeStatus) {
+            ImGui::TextColored(runtimeStatus->enabled ? ImVec4(0.35F,0.85F,0.55F,1.0F)
+                                                       : ImVec4(1.0F,0.38F,0.32F,1.0F),
+                               "%s", runtimeStatus->enabled ? "RUNNING / ENABLED" : "DISABLED / ERROR");
+            if (!runtimeStatus->lastError.empty()) ImGui::TextWrapped("Runtime error: %s", runtimeStatus->lastError.c_str());
+          } else {
+            ImGui::TextDisabled("Waiting for the next simulation update to load the Lua runtime.");
+          }
+          if (ImGui::Button("OPEN SCRIPT EDITOR", {-1.0F, 30.0F})) {
+            scriptEditorPath_ = std::filesystem::u8path(scriptTarget->script->assetPath);
+            std::ifstream input(scriptEditorPath_, std::ios::binary);
+            if (!input) statusMessage_ = "Could not open the assigned Lua file.";
+            else {
+              const std::string source((std::istreambuf_iterator<char>(input)),
+                                       std::istreambuf_iterator<char>());
+              if (source.size() >= scriptEditorBuffer_.size()) {
+                statusMessage_ = "Lua file is larger than the 64 KiB editor buffer.";
+              } else {
+                std::fill(scriptEditorBuffer_.begin(), scriptEditorBuffer_.end(), '\0');
+                std::copy_n(source.c_str(), source.size(), scriptEditorBuffer_.data());
+                scriptEditorVisible_ = true;
+              }
+            }
+          }
+          if (ImGui::Button("RELOAD SCRIPT", {-1.0F, 28.0F})) {
+            std::string reloadError;
+            if (!scripts.reloadLua(scriptTarget->id, scene, &reloadError))
+              statusMessage_ = "Lua reload failed: " + reloadError;
+            else statusMessage_ = "Lua script reloaded.";
+          }
+          if (ImGui::Button("REMOVE SCRIPT COMPONENT", {-1.0F, 28.0F})) {
+            scripts.detach(scriptTarget->id);
+            scriptTarget->script.reset();
+            saveScene(scene);
+          }
+        }
+      }
+      ImGui::Separator();
+      ImGui::TextDisabled("RAGE LUA API");
+      ImGui::BulletText("rage.entity.get_position() / set_position(x,y,z)");
+      ImGui::BulletText("rage.entity.translate(x,y,z) / set_rotation(x,y,z)");
+      ImGui::BulletText("rage.entity.set_scale(x,y,z) / get_name()");
+      ImGui::BulletText("rage.delta_time() / rage.log(message)");
+      ImGui::TextWrapped("Each entity runs in an independent Lua state. Standard file, OS, package and debug libraries are disabled; callbacks have an instruction budget.");
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("SCENE")) {
@@ -625,19 +1301,157 @@ void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("UI")) {
-      ImGui::TextWrapped("Editor layout and theme settings will be added here.");
+      ImGui::TextDisabled("2D GAME UI COMPOSER");
+      ImGui::TextWrapped("Create HUDs, menus, buttons, images, sliders and responsive panels. The canvas is saved separately from the 3D scene.");
+      if (ImGui::Button("OPEN UI DESIGNER", {-1.0F, 32.0F})) uiDesignerVisible_ = true;
+      if (ImGui::Button("SAVE UI CANVAS", {-1.0F, 28.0F})) saveUiCanvas();
+      ImGui::TextDisabled("%zu elements | %s", uiCanvas_.elements().size(),
+        (activeProjectPath_ / "Assets/UI/Main.rageui.json").string().c_str());
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("CLOUDS")) {
+      ImGui::TextDisabled("NUBIS-STYLE 3D VOLUMETRIC CLOUDS");
+      ImGui::Checkbox("Enable Volumetric Clouds", &cloudSettings_.enabled);
+      const char* qualityNames[] = {"Low", "Medium", "High", "Ultra"};
+      int quality = static_cast<int>(cloudSettings_.quality);
+      if (ImGui::Combo("Cloud Quality", &quality, qualityNames, IM_ARRAYSIZE(qualityNames))) {
+        cloudSettings_.quality = static_cast<render::CloudQuality>(quality);
+        cloudSettings_ = render::sanitizeCloudSettings(cloudSettings_);
+      }
+      ImGui::BeginDisabled(!cloudSettings_.enabled);
+      ImGui::SliderFloat("Cloud Coverage", &cloudSettings_.coverage, 0.0F, 1.0F, "%.2f");
+      ImGui::SliderFloat("Cloud Density", &cloudSettings_.density, 0.05F, 2.5F, "%.2f");
+      ImGui::SliderFloat("Cloud Base Altitude", &cloudSettings_.baseAltitude, 2.0F, 500.0F, "%.1f m");
+      ImGui::SliderFloat("Cloud Layer Thickness", &cloudSettings_.thickness, 4.0F, 240.0F, "%.1f m");
+      ImGui::SliderFloat("Wind Speed", &cloudSettings_.windSpeed, 0.0F, 30.0F, "%.2f m/s");
+      ImGui::SliderFloat2("Wind Direction", &cloudSettings_.windDirection.x, -1.0F, 1.0F, "%.2f");
+      ImGui::SliderFloat("3D Detail Scale", &cloudSettings_.detailScale, 0.2F, 4.0F, "%.2f");
+      ImGui::SliderFloat("Silver Lining", &cloudSettings_.silverLining, 0.0F, 2.0F, "%.2f");
+      ImGui::SliderFloat("Ambient Cloud Light", &cloudSettings_.ambientMultiplier, 0.0F, 3.0F, "%.2f");
+      ImGui::EndDisabled();
+      cloudSettings_ = render::sanitizeCloudSettings(cloudSettings_);
+      ImGui::Separator();
+      ImGui::TextWrapped("The sky is raymarched through a 3D density field. Quality presets adjust view/light steps; clouds self-shadow along the sun direction and composite in HDR.");
+      if (ImGui::Button("RESET CLOUD SETTINGS")) cloudSettings_ = render::VolumetricCloudSettings{};
+      if (ImGui::Button("SAVE CLOUD SETTINGS")) saveProjectSettings();
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("EFFECTS")) {
-      ImGui::TextWrapped("Post-processing and scene effects are not implemented yet.");
+      ImGui::TextDisabled("REAL-TIME SCREEN-SPACE EFFECTS");
+      ImGui::Checkbox("Screen Space Reflections (SSR)", &screenSpaceSettings_.reflectionsEnabled);
+      ImGui::BeginDisabled(!screenSpaceSettings_.reflectionsEnabled);
+      ImGui::SliderFloat("SSR Distance", &screenSpaceSettings_.reflectionMaxDistance, 2.0F, 200.0F, "%.0f m");
+      ImGui::SliderFloat("SSR Thickness", &screenSpaceSettings_.reflectionThickness, 0.01F, 1.0F, "%.2f");
+      ImGui::SliderFloat("SSR Strength", &screenSpaceSettings_.reflectionStrength, 0.0F, 2.0F, "%.2f");
+      ImGui::EndDisabled();
+      ImGui::Separator();
+      ImGui::Checkbox("Screen Space Indirect Lighting (SSGI)", &screenSpaceSettings_.indirectLightingEnabled);
+      ImGui::BeginDisabled(!screenSpaceSettings_.indirectLightingEnabled);
+      ImGui::SliderFloat("SSGI Radius", &screenSpaceSettings_.indirectRadiusPixels, 8.0F, 128.0F, "%.0f px");
+      ImGui::SliderFloat("SSGI Strength", &screenSpaceSettings_.indirectStrength, 0.0F, 2.0F, "%.2f");
+      ImGui::SliderFloat("SSGI Temporal History", &screenSpaceSettings_.indirectHistoryWeight, 0.0F, 0.95F, "%.2f");
+      ImGui::EndDisabled();
+      ImGui::Separator();
+      ImGui::TextDisabled("HDR DISPLAY");
+      ImGui::SliderFloat("Exposure EV", &exposureEv_, -5.0F, 5.0F, "%.2f");
+      if (ImGui::Button("Reset Effects")) {
+        screenSpaceSettings_ = render::ScreenSpaceSettings{};
+        exposureEv_ = 0.0F;
+      }
+      ImGui::TextWrapped("SSR and SSGI are raster screen-space effects. Their current implementation does not require hardware ray tracing.");
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("AUDIO")) {
-      ImGui::TextWrapped("Audio sources and mixing tools are planned for PC.");
+      ImGui::TextDisabled("PROJECT AUDIO ASSETS");
+      ImGui::TextWrapped("Import WAV files into this project's Assets/Audio folder, audition them, and control the preview channel.");
+      if (ImGui::Button("IMPORT WAV...")) {
+        if (const auto selectedFile = chooseWaveFile()) {
+          try {
+            const auto audioFolder = activeProjectPath_ / "Assets" / "Audio";
+            std::filesystem::create_directories(audioFolder);
+            auto destination = audioFolder / selectedFile->filename();
+            std::error_code pathError;
+            const auto sourceCanonical = std::filesystem::weakly_canonical(*selectedFile, pathError);
+            pathError.clear();
+            const auto destinationCanonical = std::filesystem::weakly_canonical(destination, pathError);
+            const bool sameFile = !pathError && sourceCanonical == destinationCanonical;
+            if (!sameFile && std::filesystem::exists(destination)) {
+              const auto stem = selectedFile->stem().string();
+              const auto extension = selectedFile->extension().string();
+              unsigned int suffix = 1;
+              do {
+                destination = audioFolder / (stem + "_" + std::to_string(suffix++) + extension);
+              } while (std::filesystem::exists(destination));
+            }
+            if (!sameFile) {
+              std::filesystem::copy_file(*selectedFile, destination, std::filesystem::copy_options::none);
+            }
+            audioPreviewPath_ = destination.string();
+            statusMessage_ = "Imported audio asset " + destination.filename().string();
+          } catch (const std::exception& exception) {
+            statusMessage_ = "Audio import failed: " + std::string(exception.what());
+          }
+        }
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("CHOOSE WAV...")) {
+        if (const auto selectedFile = chooseWaveFile()) audioPreviewPath_ = selectedFile->string();
+      }
+      ImGui::Separator();
+      ImGui::TextWrapped("Preview: %s", audioPreviewPath_.empty() ? "No WAV selected" : audioPreviewPath_.c_str());
+      ImGui::Checkbox("Loop Preview", &audioLooping_);
+      if (ImGui::Button("PLAY", {82.0F, 28.0F})) {
+        std::string audioError;
+        if (audioPreviewPath_.empty()) statusMessage_ = "Choose or import a WAV file first.";
+        else if (audio.playWave(audioPreviewPath_, audioLooping_, audioPreviewVolume_, &audioError))
+          statusMessage_ = "Playing " + std::filesystem::path(audioPreviewPath_).filename().string();
+        else statusMessage_ = "Audio preview failed: " + audioError;
+      }
+      ImGui::SameLine();
+      if (audio.isPaused()) {
+        if (ImGui::Button("RESUME", {82.0F, 28.0F})) {
+          std::string audioError;
+          if (!audio.resume(&audioError)) statusMessage_ = audioError;
+        }
+      } else {
+        ImGui::BeginDisabled(!audio.isPlaying());
+        if (ImGui::Button("PAUSE", {82.0F, 28.0F})) {
+          std::string audioError;
+          if (!audio.pause(&audioError)) statusMessage_ = audioError;
+        }
+        ImGui::EndDisabled();
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("STOP", {82.0F, 28.0F})) {
+        audio.stop();
+        statusMessage_ = "Audio preview stopped.";
+      }
+      if (ImGui::SliderFloat("Preview Volume", &audioPreviewVolume_, 0.0F, 1.0F, "%.2f")) {
+        std::string audioError;
+        if (!audio.setVolume(audioPreviewVolume_, &audioError)) statusMessage_ = audioError;
+      }
+      ImGui::TextDisabled("Backend: Windows MCI | WAV preview channel");
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("CONFIG")) {
-      ImGui::TextWrapped("Project and graphics settings will be added here.");
+      ImGui::TextDisabled("PROJECT AND EDITOR CONFIGURATION");
+      ImGui::TextWrapped("Project: %s", activeProjectPath_.string().c_str());
+      ImGui::SliderFloat("Editor UI Scale", &uiScale_, 0.75F, 1.50F, "%.2f");
+      if (ImGui::SliderFloat("Default Audio Preview Volume", &audioPreviewVolume_, 0.0F, 1.0F, "%.2f")) {
+        std::string audioError;
+        if (!audio.setVolume(audioPreviewVolume_, &audioError)) statusMessage_ = audioError;
+      }
+      ImGui::Separator();
+      ImGui::TextDisabled("Rendering configuration is saved per project, including CSM/PCSS, SSR and SSGI values.");
+      if (ImGui::Button("SAVE PROJECT SETTINGS", {-1.0F, 30.0F})) saveProjectSettings();
+      if (ImGui::Button("OPEN PROJECT MANAGER", {-1.0F, 30.0F})) {
+        saveScene(scene);
+        saveProjectSettings();
+        audio.stop();
+        projectManagerOpen_ = true;
+        projectLoaded_ = false;
+        projectManagerStatus_.clear();
+      }
       ImGui::EndTabItem();
     }
     ImGui::EndTabBar();
@@ -645,8 +1459,8 @@ void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
   ImGui::End();
 }
 void EditorLayer::renderInspector(Scene& scene, float width, float height, float x) {
-  ImGui::SetNextWindowPos({x, 44.0F});
-  ImGui::SetNextWindowSize({width, height});
+  ImGui::SetNextWindowPos({x, 44.0F}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::Begin("Inspector", nullptr, Panel);
   const auto renderGlobalSettings = [this]() {
     if (ImGui::CollapsingHeader("Render Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -656,15 +1470,56 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       if (ImGui::Button("Reset Exposure")) exposureEv_ = 0.0F;
 
       ImGui::Separator();
-      ImGui::TextDisabled("DIRECTIONAL CSM | FOUR CASCADES");
+      const auto preserveCustomShadowResolution = [this]() {
+        if (shadowSettings_.qualityPreset != render::ShadowQualityPreset::Custom) {
+          shadowSettings_.customResolution = render::shadowResolutionForQuality(shadowSettings_);
+          shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+        }
+      };
+      ImGui::TextDisabled("DIRECTIONAL CSM | FOUR STABLE CASCADES");
+      const char* shadowQualityNames[] = {"Low (1024)", "Medium (2048)", "High (4096)", "Ultra (4096 + PCSS)", "Custom"};
+      int shadowQuality = static_cast<int>(shadowSettings_.qualityPreset);
+      if (ImGui::Combo("Shadow Quality", &shadowQuality, shadowQualityNames,
+                       IM_ARRAYSIZE(shadowQualityNames))) {
+        render::applyShadowQualityPreset(
+          shadowSettings_, static_cast<render::ShadowQualityPreset>(shadowQuality));
+      }
+      const char* shadowFilterNames[] = {"Hard", "Poisson PCF", "PCSS (soft area shadows)"};
+      int shadowFilter = static_cast<int>(shadowSettings_.filter);
+      if (ImGui::Combo("Shadow Filter", &shadowFilter, shadowFilterNames,
+                       IM_ARRAYSIZE(shadowFilterNames))) {
+        shadowSettings_.filter = static_cast<render::ShadowFilter>(shadowFilter);
+        preserveCustomShadowResolution();
+      }
       ImGui::SliderFloat("Shadow Distance", &shadowSettings_.maxDistance, 50.0F, 1000.0F, "%.0f m");
       ImGui::SliderFloat("Split Lambda", &shadowSettings_.splitLambda, 0.0F, 1.0F, "%.2f");
       ImGui::SliderFloat("Cascade Blend", &shadowSettings_.cascadeBlend, 0.0F, 0.25F, "%.2f");
       ImGui::SliderFloat("Shadow Depth Bias", &shadowSettings_.depthBias, 0.00005F, 0.003F, "%.5f");
       ImGui::SliderFloat("Shadow Normal Bias (texels)", &shadowSettings_.normalBias, 0.0F, 1.5F, "%.2f");
+      int pcfRadius = static_cast<int>(shadowSettings_.pcfRadius);
+      if (ImGui::SliderInt("PCF Radius", &pcfRadius, 0, 3)) {
+        shadowSettings_.pcfRadius = static_cast<std::uint32_t>(pcfRadius);
+        preserveCustomShadowResolution();
+      }
+      ImGui::BeginDisabled(shadowSettings_.filter != render::ShadowFilter::PCSS);
+      if (ImGui::SliderFloat("PCSS Light Size (texels)", &shadowSettings_.pcssLightSize,
+                             0.5F, 16.0F, "%.1f")) preserveCustomShadowResolution();
+      int blockerSamples = static_cast<int>(shadowSettings_.pcssBlockerSamples);
+      if (ImGui::SliderInt("PCSS Blocker Samples", &blockerSamples, 4, 32)) {
+        shadowSettings_.pcssBlockerSamples = static_cast<std::uint32_t>(blockerSamples);
+        preserveCustomShadowResolution();
+      }
+      int filterSamples = static_cast<int>(shadowSettings_.pcssFilterSamples);
+      if (ImGui::SliderInt("PCSS Filter Samples", &filterSamples, 4, 32)) {
+        shadowSettings_.pcssFilterSamples = static_cast<std::uint32_t>(filterSamples);
+        preserveCustomShadowResolution();
+      }
+      ImGui::EndDisabled();
       ImGui::Checkbox("Show Cascade Colors", &shadowSettings_.debugCascadeColors);
-      ImGui::TextDisabled("Cascade colors: near red, mid green/blue, far purple");
-      ImGui::TextDisabled("2048 px per cascade | 3x3 PCF | 4 cascades");
+      ImGui::TextDisabled("Active map: %u x %u per cascade | 4 cascades",
+                          render::shadowResolutionForQuality(shadowSettings_),
+                          render::shadowResolutionForQuality(shadowSettings_));
+      ImGui::TextDisabled("CSM uses stable texel snapping and per-cascade caster depth fitting.");
       if (ImGui::Button("Reset CSM Settings")) shadowSettings_ = render::ShadowSettings{};
 
       ImGui::Separator();
@@ -1040,6 +1895,7 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
   ImGui::End();
 }
 bool EditorLayer::viewportInputAllowed() const {
+  if (projectManagerOpen_ || !projectLoaded_) return false;
   // Camera input is evaluated before this frame's ImGui windows are rebuilt, so
   // use the last viewport rectangle with the current pointer position. Excluding
   // the title/toolbar strip prevents wheel zoom while clicking editor controls.
@@ -1058,13 +1914,12 @@ bool EditorLayer::viewportInputAllowed() const {
 
 void EditorLayer::renderViewport(Scene& scene, const Camera& camera,
                                  float x, float y, float width, float height) {
-  ImGui::SetNextWindowPos({x, y});
-  ImGui::SetNextWindowSize({width, height});
+  ImGui::SetNextWindowPos({x, y}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, {0.0F, 0.0F, 0.0F, 0.0F});
   ImGui::Begin("Scene Viewport", nullptr,
-               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-               ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-               ImGuiWindowFlags_NoBackground);
+               ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+               ImGuiWindowFlags_NoScrollWithMouse);
 
   viewportHovered_ = ImGui::IsWindowHovered();
   const ImVec2 viewportPosition = ImGui::GetWindowPos();
@@ -1517,7 +2372,10 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
     ImGui::EndTabBar();
   }
 
-  const auto folder = std::filesystem::path("Assets") / folders[activeAssetTab_];
+  const auto projectAssets = activeProjectPath_.empty()
+    ? std::filesystem::path("Assets")
+    : activeProjectPath_ / "Assets";
+  const auto folder = projectAssets / folders[activeAssetTab_];
   if (activeAssetTab_ == 4) {
     if (ImGui::Button("IMPORT HDR", {112.0F, 27.0F})) {
       const auto selectedFile = chooseEnvironmentHdrFile();
@@ -1542,51 +2400,44 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
     ImGui::SameLine();
   }
   if (activeAssetTab_ == 1) {
-    if (ImGui::Button("IMPORT OBJ", {112.0F, 27.0F})) {
-      const auto selectedFile = chooseObjFile();
+    if (ImGui::Button("IMPORT 3D MODEL...", {150.0F, 27.0F})) {
+      const auto selectedFile = chooseModelFile();
       if (selectedFile) {
         const SceneSnapshot before = scene.snapshot();
-        std::filesystem::path destination;
-        bool copiedAsset = false;
+        const std::size_t firstImportedEntity = scene.entities().size();
         try {
-          std::filesystem::create_directories(folder);
-          destination = folder / selectedFile->filename();
-          std::error_code canonicalError;
-          const auto sourceCanonical = std::filesystem::weakly_canonical(*selectedFile, canonicalError);
-          canonicalError.clear();
-          const auto targetCanonical = std::filesystem::weakly_canonical(destination, canonicalError);
-          bool sameFile = !canonicalError && sourceCanonical == targetCanonical;
-
-          if (!sameFile && std::filesystem::exists(destination)) {
-            const auto stem = selectedFile->stem().string();
-            const auto extension = selectedFile->extension().string();
-            unsigned int suffix = 1;
-            do {
-              destination = folder / (stem + "_" + std::to_string(suffix++) + extension);
-            } while (std::filesystem::exists(destination));
-          }
-          if (!sameFile) {
-            std::filesystem::copy_file(*selectedFile, destination,
-                                       std::filesystem::copy_options::none);
-            copiedAsset = true;
-          } else {
-            destination = *selectedFile;
-          }
-
           std::string importError;
-          if (scene.importObj(destination, &importError)) {
-            selectedEntity_ = scene.entities().back().id;
-            recordCommand(scene, before, "Import OBJ model");
-            statusMessage_ = "Imported " + destination.filename().string();
-          } else {
-            if (copiedAsset) {
-              std::error_code removeError;
-              std::filesystem::remove(destination, removeError);
+          if (scene.importModel(*selectedFile, &importError)) {
+            selectedEntity_ = 0;
+            for (std::size_t index = firstImportedEntity; index < scene.entities().size(); ++index) {
+              const auto& entity = scene.entities()[index];
+              if (entity.meshRenderer) selectedEntity_ = entity.id;
             }
-            statusMessage_ = "OBJ import failed: " + importError;
+            recordCommand(scene, before, "Import 3D model");
+            statusMessage_ = "Imported " + selectedFile->filename().string() +
+              " with Assimp. Source file and external dependencies remain linked at their original path.";
+          } else {
+            statusMessage_ = "Model import failed: " + importError;
+          }
+
+          // Keep a project-local copy for packaging and Content Browser visibility.
+          // The scene's source link remains absolute so external .bin/.mtl/texture files
+          // continue to resolve even when the input format uses sidecar dependencies.
+          if (selectedFile->parent_path() != folder) {
+            std::filesystem::create_directories(folder);
+            auto destination = folder / selectedFile->filename();
+            if (std::filesystem::exists(destination)) {
+              const auto stem = selectedFile->stem().string();
+              const auto extension = selectedFile->extension().string();
+              unsigned int suffix = 1;
+              do {
+                destination = folder / (stem + "_" + std::to_string(suffix++) + extension);
+              } while (std::filesystem::exists(destination));
+            }
+            std::filesystem::copy_file(*selectedFile, destination, std::filesystem::copy_options::none);
           }
         } catch (const std::exception& exception) {
-          statusMessage_ = "OBJ import failed: " + std::string(exception.what());
+          statusMessage_ = "Model import failed: " + std::string(exception.what());
         }
       }
     }
@@ -1636,9 +2487,420 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
   ImGui::End();
 }
 
+void EditorLayer::renderScriptEditor(Scene& scene, ScriptSystem& scripts) {
+  ImGui::SetNextWindowSize({900.0F, 640.0F}, ImGuiCond_FirstUseEver);
+  ImGui::Begin("RAGE Lua Script Editor", &scriptEditorVisible_, ImGuiWindowFlags_NoCollapse);
+  ImGui::TextDisabled("LUA 5.4 | %s", scriptEditorPath_.filename().string().c_str());
+  ImGui::InputTextMultiline("##LuaSource", scriptEditorBuffer_.data(), scriptEditorBuffer_.size(),
+                            {-1.0F, -ImGui::GetFrameHeightWithSpacing() * 3.0F},
+                            ImGuiInputTextFlags_AllowTabInput);
+  if (ImGui::Button("SAVE FILE")) {
+    try {
+      std::ofstream output(scriptEditorPath_, std::ios::binary | std::ios::trunc);
+      output << scriptEditorBuffer_.data();
+      if (!output) throw std::runtime_error("Disk write failed.");
+      for (const auto& entity : scene.entities()) {
+        if (entity.script && std::filesystem::path(entity.script->assetPath) == scriptEditorPath_) {
+          std::string reloadError;
+          if (!scripts.reloadLua(entity.id, scene, &reloadError)) {
+            scriptEditorStatus_ = "Saved, but reload failed: " + reloadError;
+          } else {
+            scriptEditorStatus_ = "Saved and reloaded successfully.";
+          }
+        }
+      }
+    } catch (const std::exception& exception) {
+      scriptEditorStatus_ = "Save failed: " + std::string(exception.what());
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("RELOAD")) {
+    for (const auto& entity : scene.entities()) {
+      if (entity.script && std::filesystem::path(entity.script->assetPath) == scriptEditorPath_) {
+        std::string reloadError;
+        if (!scripts.reloadLua(entity.id, scene, &reloadError)) scriptEditorStatus_ = reloadError;
+        else scriptEditorStatus_ = "Script reloaded.";
+      }
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("CLOSE")) scriptEditorVisible_ = false;
+  if (!scriptEditorStatus_.empty()) ImGui::TextWrapped("%s", scriptEditorStatus_.c_str());
+  ImGui::End();
+}
+
+void EditorLayer::saveUiCanvas() {
+  if (!projectLoaded_ || activeProjectPath_.empty()) return;
+  std::string error;
+  const auto path = activeProjectPath_ / "Assets" / "UI" / "Main.rageui.json";
+  if (uiCanvas_.save(path, &error)) statusMessage_ = "Saved UI canvas: " + path.filename().string();
+  else statusMessage_ = "UI canvas save failed: " + error;
+}
+
+void EditorLayer::loadUiCanvas() {
+  uiCanvas_ = UiCanvas{};
+  selectedUiElement_ = 0;
+  if (activeProjectPath_.empty()) return;
+  const auto path = activeProjectPath_ / "Assets" / "UI" / "Main.rageui.json";
+  if (!std::filesystem::is_regular_file(path)) return;
+  std::string error;
+  if (!uiCanvas_.load(path, &error)) {
+    projectManagerStatus_ = "UI canvas could not be loaded: " + error;
+  }
+}
+
+void EditorLayer::renderUiDesigner() {
+  ImGui::SetNextWindowSize({1120.0F, 720.0F}, ImGuiCond_FirstUseEver);
+  ImGui::Begin("RAGE UI Designer", &uiDesignerVisible_, ImGuiWindowFlags_NoCollapse);
+  glm::vec2 referenceResolution = uiCanvas_.referenceResolution();
+  ImGui::TextDisabled("CANVAS");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(160.0F);
+  if (ImGui::DragFloat2("##CanvasResolution", &referenceResolution.x, 1.0F,
+                        320.0F, 8192.0F, "%.0f x")) {
+    uiCanvas_.setReferenceResolution(referenceResolution);
+  }
+  ImGui::SameLine();
+  ImGui::Checkbox("Snap to Grid", &uiGridSnap_);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(70.0F);
+  ImGui::DragFloat("##UiGridSize", &uiGridSize_, 1.0F, 1.0F, 100.0F, "%.0f px");
+  ImGui::SameLine();
+  ImGui::Checkbox("Preview Interaction", &uiPreviewInteraction_);
+  if (ImGui::Button("+ Panel")) {
+    auto& element = uiCanvas_.create(UiElementType::Panel, "Panel");
+    element.position = {100.0F, 100.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Text")) {
+    auto& element = uiCanvas_.create(UiElementType::Text, "Text");
+    element.position = {140.0F, 130.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Button")) {
+    auto& element = uiCanvas_.create(UiElementType::Button, "New Button");
+    element.position = {140.0F, 210.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Image")) {
+    auto& element = uiCanvas_.create(UiElementType::Image, "Image");
+    element.position = {140.0F, 300.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Progress")) {
+    auto& element = uiCanvas_.create(UiElementType::ProgressBar, "Loading");
+    element.position = {140.0F, 500.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Checkbox")) {
+    auto& element = uiCanvas_.create(UiElementType::Checkbox, "Enable sound");
+    element.position = {140.0F, 560.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Slider")) {
+    auto& element = uiCanvas_.create(UiElementType::Slider, "Music volume");
+    element.position = {140.0F, 620.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("SAVE CANVAS")) saveUiCanvas();
+
+  ImGui::Separator();
+  if (ImGui::BeginTable("UiDesignerColumns", 3,
+      ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV |
+      ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Hierarchy", ImGuiTableColumnFlags_WidthFixed, 205.0F);
+    ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 2.0F);
+    ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthFixed, 260.0F);
+    ImGui::TableNextRow();
+
+    ImGui::TableSetColumnIndex(0);
+    ImGui::TextDisabled("ELEMENT TREE");
+    ImGui::BeginChild("UiHierarchyList", {0.0F, -1.0F}, true);
+    for (const auto& element : uiCanvas_.elements()) {
+      const char* prefix = element.type == UiElementType::Panel ? "[P] " :
+        element.type == UiElementType::Text ? "[T] " :
+        element.type == UiElementType::Button ? "[B] " :
+        element.type == UiElementType::Image ? "[I] " :
+        element.type == UiElementType::ProgressBar ? "[Progress] " :
+        element.type == UiElementType::Checkbox ? "[Check] " : "[Slider] ";
+      unsigned int depth = 0;
+      const UiElement* parent = element.parentId != 0 ? uiCanvas_.find(element.parentId) : nullptr;
+      while (parent && depth < 8U) {
+        ++depth;
+        parent = parent->parentId != 0 ? uiCanvas_.find(parent->parentId) : nullptr;
+      }
+      const std::string label = std::string(depth * 2U, ' ') + prefix +
+        (element.text.empty() ? "Element" : element.text) + "##" + std::to_string(element.id);
+      if (ImGui::Selectable(label.c_str(), selectedUiElement_ == element.id)) {
+        selectedUiElement_ = element.id;
+        std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\0');
+        std::copy_n(element.text.c_str(), std::min(element.text.size(), uiElementTextBuffer_.size() - 1U),
+                    uiElementTextBuffer_.data());
+      }
+    }
+    ImGui::EndChild();
+
+    ImGui::TableSetColumnIndex(1);
+    ImGui::TextDisabled("LIVE LAYOUT PREVIEW");
+    ImGui::BeginChild("UiCanvasPreview", {0.0F, -1.0F}, true,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const ImVec2 canvasOrigin = ImGui::GetCursorScreenPos();
+    ImVec2 canvasSize = ImGui::GetContentRegionAvail();
+    canvasSize.x = std::max(canvasSize.x, 320.0F);
+    canvasSize.y = std::max(canvasSize.y, 220.0F);
+    const glm::vec2 designResolution = uiCanvas_.referenceResolution();
+    const float scale = std::min(canvasSize.x / designResolution.x, canvasSize.y / designResolution.y);
+    const ImVec2 logicalCanvas{designResolution.x * scale, designResolution.y * scale};
+    const ImVec2 canvasEnd{canvasOrigin.x + logicalCanvas.x, canvasOrigin.y + logicalCanvas.y};
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(canvasOrigin, canvasEnd, IM_COL32(18, 21, 30, 255), 5.0F);
+    if (uiGridSnap_) {
+      const float gridStep = uiGridSize_ * scale;
+      for (float gridX = canvasOrigin.x + gridStep; gridX < canvasEnd.x; gridX += gridStep)
+        draw->AddLine({gridX, canvasOrigin.y}, {gridX, canvasEnd.y}, IM_COL32(55, 61, 77, 90));
+      for (float gridY = canvasOrigin.y + gridStep; gridY < canvasEnd.y; gridY += gridStep)
+        draw->AddLine({canvasOrigin.x, gridY}, {canvasEnd.x, gridY}, IM_COL32(55, 61, 77, 90));
+    }
+    draw->AddRect(canvasOrigin, canvasEnd, IM_COL32(112, 93, 170, 255), 5.0F, 0, 1.5F);
+    for (const auto& element : uiCanvas_.elements()) {
+      if (!element.visible) continue;
+      const UiRect rect = uiCanvas_.absoluteRect(element.id);
+      const ImVec2 p0{canvasOrigin.x + rect.position.x * scale,
+                      canvasOrigin.y + rect.position.y * scale};
+      const ImVec2 p1{p0.x + rect.size.x * scale, p0.y + rect.size.y * scale};
+      const float alpha = element.opacity * element.backgroundColor.a;
+      const ImVec4 backgroundColor{
+        element.backgroundColor.r, element.backgroundColor.g,
+        element.backgroundColor.b, alpha
+      };
+      const ImVec4 uiTextColor{
+        element.textColor.r, element.textColor.g,
+        element.textColor.b, element.textColor.a
+      };
+      const ImU32 fill = ImGui::ColorConvertFloat4ToU32(backgroundColor);
+      const ImU32 textColor = ImGui::ColorConvertFloat4ToU32(uiTextColor);
+      const bool selected = selectedUiElement_ == element.id;
+      const float radius = element.cornerRadius * scale;
+      switch (element.type) {
+        case UiElementType::Panel:
+          draw->AddRectFilled(p0, p1, fill, radius);
+          break;
+        case UiElementType::Text:
+          break;
+        case UiElementType::Button:
+          draw->AddRectFilled(p0, p1, fill, radius);
+          draw->AddText({p0.x + 10.0F * scale, p0.y + 8.0F * scale}, textColor, element.text.c_str());
+          break;
+        case UiElementType::Image:
+          draw->AddRectFilled(p0, p1, IM_COL32(50, 59, 78, 255), radius);
+          draw->AddRect(p0, p1, IM_COL32(142, 150, 178, 255), radius);
+          draw->AddText({p0.x + 8.0F, p0.y + 8.0F}, textColor,
+                        element.assetPath.empty() ? "IMAGE ASSET" : element.assetPath.c_str());
+          break;
+        case UiElementType::ProgressBar: {
+          draw->AddRectFilled(p0, p1, IM_COL32(45, 51, 66, 255), radius);
+          const ImVec2 progressEnd{p0.x + (p1.x - p0.x) * std::clamp(element.value, 0.0F, 1.0F), p1.y};
+          draw->AddRectFilled(p0, progressEnd, fill, radius);
+          break;
+        }
+        case UiElementType::Checkbox:
+          draw->AddRectFilled(p0, p1, fill, radius);
+          draw->AddRect({p0.x + 7.0F, p0.y + 7.0F},
+                        {p0.x + 23.0F, p0.y + 23.0F}, textColor, 2.0F);
+          if (element.value >= 0.5F) draw->AddLine({p0.x + 9.0F, p0.y + 15.0F},
+            {p0.x + 21.0F, p0.y + 15.0F}, textColor, 2.0F);
+          draw->AddText({p0.x + 31.0F, p0.y + 8.0F}, textColor, element.text.c_str());
+          break;
+        case UiElementType::Slider: {
+          draw->AddRectFilled(p0, p1, fill, radius);
+          const float centerY = (p0.y + p1.y) * 0.5F;
+          draw->AddLine({p0.x + 12.0F, centerY}, {p1.x - 12.0F, centerY}, textColor, 2.0F);
+          const float amount = (element.value - element.minimum) /
+            std::max(element.maximum - element.minimum, 0.0001F);
+          const float knobX = p0.x + 12.0F + std::clamp(amount,0.0F,1.0F) * std::max(p1.x-p0.x-24.0F,1.0F);
+          draw->AddCircleFilled({knobX, centerY}, std::max(4.0F, 7.0F * scale), textColor);
+          draw->AddText({p0.x + 7.0F, p0.y + 3.0F}, textColor, element.text.c_str());
+          break;
+        }
+      }
+      if (element.type == UiElementType::Text) {
+        draw->AddText(nullptr, element.fontSize * scale, p0, textColor, element.text.c_str());
+      }
+      if (selected) draw->AddRect(p0, p1, IM_COL32(190, 157, 255, 255), 1.0F, 0, 2.0F);
+    }
+
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool mouseInsideCanvas = mouse.x >= canvasOrigin.x && mouse.y >= canvasOrigin.y &&
+      mouse.x <= canvasEnd.x && mouse.y <= canvasEnd.y;
+    const glm::vec2 logicalPoint{
+      (mouse.x - canvasOrigin.x) / scale,
+      (mouse.y - canvasOrigin.y) / scale
+    };
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        ImGui::IsWindowHovered() && mouseInsideCanvas) {
+      const auto hit = uiCanvas_.hitTest(logicalPoint);
+      if (hit) {
+        selectedUiElement_ = *hit;
+        if (UiElement* element = uiCanvas_.find(*hit)) {
+          std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\0');
+          std::copy_n(element->text.c_str(), std::min(element->text.size(), uiElementTextBuffer_.size() - 1U),
+                      uiElementTextBuffer_.data());
+          if (uiPreviewInteraction_ && element->enabled) {
+            if (element->type == UiElementType::Checkbox) {
+              element->value = element->value >= 0.5F ? 0.0F : 1.0F;
+            } else if (element->type == UiElementType::Slider) {
+              const UiRect rect = uiCanvas_.absoluteRect(element->id);
+              const float amount = std::clamp((logicalPoint.x - rect.position.x) /
+                                              std::max(element->size.x, 1.0F), 0.0F, 1.0F);
+              element->value = element->minimum + amount * (element->maximum - element->minimum);
+            } else if (element->type == UiElementType::Button) {
+              statusMessage_ = "UI preview button activated: " + element->text;
+            }
+          } else {
+            const UiRect rect = uiCanvas_.absoluteRect(element->id);
+            uiDragOffset_ = logicalPoint - rect.position;
+            uiDesignerDragging_ = true;
+          }
+        }
+      } else {
+        selectedUiElement_ = 0;
+        uiDesignerDragging_ = false;
+      }
+    }
+    if (uiDesignerDragging_ && !uiPreviewInteraction_ &&
+        ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+      if (UiElement* dragged = uiCanvas_.find(selectedUiElement_)) {
+        glm::vec2 desiredAbsolute = logicalPoint - uiDragOffset_;
+        if (dragged->parentId != 0)
+          desiredAbsolute -= uiCanvas_.absoluteRect(dragged->parentId).position;
+        if (uiGridSnap_) {
+          const float step = std::max(uiGridSize_, 1.0F);
+          desiredAbsolute = glm::round(desiredAbsolute / step) * step;
+        }
+        dragged->position = desiredAbsolute;
+      }
+    }
+    if (uiPreviewInteraction_ && ImGui::IsMouseDown(ImGuiMouseButton_Left) &&
+        selectedUiElement_ != 0 && mouseInsideCanvas) {
+      if (UiElement* active = uiCanvas_.find(selectedUiElement_);
+          active && active->enabled && active->type == UiElementType::Slider) {
+        const UiRect rect = uiCanvas_.absoluteRect(active->id);
+        const float amount = std::clamp((logicalPoint.x - rect.position.x) /
+                                        std::max(active->size.x, 1.0F), 0.0F, 1.0F);
+        active->value = active->minimum + amount * (active->maximum - active->minimum);
+      }
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) uiDesignerDragging_ = false;
+    ImGui::Dummy(logicalCanvas);
+    ImGui::EndChild();
+
+    ImGui::TableSetColumnIndex(2);
+    ImGui::TextDisabled("INSPECTOR");
+    UiElement* selected = uiCanvas_.find(selectedUiElement_);
+    if (!selected) {
+      ImGui::TextWrapped("Select an element in the hierarchy or preview.");
+    } else {
+      ImGui::Text("ID: %llu", static_cast<unsigned long long>(selected->id));
+      const char* anchors[] = {"Top Left","Top Center","Top Right","Middle Left","Center",
+        "Middle Right","Bottom Left","Bottom Center","Bottom Right"};
+      int anchor = static_cast<int>(selected->anchor);
+      if (ImGui::Combo("Anchor", &anchor, anchors, IM_ARRAYSIZE(anchors)))
+        selected->anchor = static_cast<UiAnchor>(anchor);
+      std::vector<std::string> parentLabels{"Canvas Root"};
+      std::vector<std::uint64_t> parentIds{0};
+      for (const auto& candidate : uiCanvas_.elements()) {
+        if (candidate.type == UiElementType::Panel && candidate.id != selected->id) {
+          parentLabels.push_back(candidate.text.empty()
+            ? "Panel " + std::to_string(candidate.id) : candidate.text);
+          parentIds.push_back(candidate.id);
+        }
+      }
+      std::vector<const char*> parentItems;
+      parentItems.reserve(parentLabels.size());
+      for (const auto& label : parentLabels) parentItems.push_back(label.c_str());
+      int parentIndex = 0;
+      for (std::size_t index = 0; index < parentIds.size(); ++index) {
+        if (parentIds[index] == selected->parentId) {
+          parentIndex = static_cast<int>(index);
+          break;
+        }
+      }
+      if (ImGui::Combo("Parent Panel", &parentIndex, parentItems.data(),
+                       static_cast<int>(parentItems.size()))) {
+        if (!uiCanvas_.setParent(selected->id, parentIds[static_cast<std::size_t>(parentIndex)]))
+          statusMessage_ = "UI parent change rejected: only Panels can contain children and cycles are not allowed.";
+      }
+      ImGui::InputText("Text / Label", uiElementTextBuffer_.data(), uiElementTextBuffer_.size());
+      selected->text = uiElementTextBuffer_.data();
+      ImGui::DragFloat2("Position", &selected->position.x, 1.0F);
+      ImGui::DragFloat2("Size", &selected->size.x, 1.0F, 1.0F, 8192.0F);
+      ImGui::ColorEdit4("Background", &selected->backgroundColor.x);
+      ImGui::ColorEdit4("Text Color", &selected->textColor.x);
+      ImGui::SliderFloat("Opacity", &selected->opacity, 0.0F, 1.0F);
+      ImGui::SliderFloat("Corner Radius", &selected->cornerRadius, 0.0F, 64.0F);
+      ImGui::SliderFloat("Font Size", &selected->fontSize, 6.0F, 160.0F);
+      if (selected->type == UiElementType::ProgressBar ||
+          selected->type == UiElementType::Checkbox ||
+          selected->type == UiElementType::Slider) {
+        ImGui::SliderFloat("Value", &selected->value, 0.0F, 1.0F);
+      }
+      if (selected->type == UiElementType::Slider) {
+        ImGui::DragFloat("Minimum", &selected->minimum, 0.1F);
+        ImGui::DragFloat("Maximum", &selected->maximum, 0.1F);
+        selected->maximum = std::max(selected->maximum, selected->minimum + 0.0001F);
+      }
+      ImGui::Checkbox("Visible", &selected->visible);
+      ImGui::Checkbox("Enabled", &selected->enabled);
+      if (ImGui::Button("DUPLICATE ELEMENT", {-1.0F, 26.0F})) {
+        const UiElement original = *selected;
+        UiElement& duplicate = uiCanvas_.create(original.type, original.text + " Copy");
+        const std::uint64_t newId = duplicate.id;
+        duplicate = original;
+        duplicate.id = newId;
+        duplicate.text = original.text + " Copy";
+        duplicate.position += glm::vec2(20.0F);
+        selectedUiElement_ = newId;
+        std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\\0');
+        std::copy_n(duplicate.text.c_str(),
+                    std::min(duplicate.text.size(), uiElementTextBuffer_.size() - 1U),
+                    uiElementTextBuffer_.data());
+      }
+      if (ImGui::Button("DELETE ELEMENT", {-1.0F, 28.0F})) {
+        uiCanvas_.remove(selected->id);
+        selectedUiElement_ = 0;
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
+}
+
+void EditorLayer::saveCurrentProject(const Scene& scene) {
+  if (!projectLoaded_) return;
+  saveScene(scene);
+  saveProjectSettings();
+  saveUiCanvas();
+}
+
 void EditorLayer::saveScene(const Scene& scene) {
   std::string error;
-  if (scene.save(scenePath_, &error)) statusMessage_ = "Saved " + scenePath_;
+  try { std::filesystem::create_directories(std::filesystem::path(scenePath_).parent_path()); }
+  catch (const std::filesystem::filesystem_error& exception) {
+    statusMessage_ = "Could not create scene folder: " + std::string(exception.what());
+    return;
+  }
+  if (scene.save(scenePath_, &error)) {
+    statusMessage_ = "Saved " + scenePath_;
+    saveProjectSettings();
+    saveUiCanvas();
+  }
   else statusMessage_ = "Save failed: " + error;
 }
 

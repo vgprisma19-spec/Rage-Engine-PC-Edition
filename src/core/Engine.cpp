@@ -9,7 +9,7 @@
 namespace rage {
 Engine::~Engine(){shutdown();}
 bool Engine::initialize(){
- if(!window_.create("RAGE Engine | PC Editor",1600,900))return false;
+ if(!window_.create("RAGE Engine | Project Manager",1600,900))return false;
  std::string crashError;
  if(!crashReporter_.install("CrashDumps",&crashError)){
   std::cerr<<"Crash dump reporter unavailable: "<<crashError<<'\n';
@@ -17,8 +17,6 @@ bool Engine::initialize(){
  if(!graphics_.initialize(window_.nativeHandle())){
   std::cerr<<"Vulkan renderer initialization failed. Check the Vulkan SDK and GPU driver.\n";return false;}
  if(!editor_.initialize()){std::cerr<<"RAGE editor workspace initialization failed.\n";return false;}
- scene_.createEntity("Cube",EntityKind::Mesh);
- scene_.createEntity("Directional Light",EntityKind::DirectionalLight);
  initialized_=true;
  std::cout<<"RAGE Engine PC workspace initialized. Vulkan device: "<<graphics_.deviceName()<<'\n';
  std::cout<<"Editor: Hierarchy, Inspector, Content Browser and RAGE Scene serialization.\n";
@@ -34,6 +32,7 @@ void Engine::run(){
   if(input_.keyPressed(GLFW_KEY_ESCAPE)){
    glfwSetWindowShouldClose(window_.nativeHandle(),GLFW_TRUE);
   }
+  if(editor_.hasOpenProject()){
   {
    ScopedProfileSample simulationSample(profiler_,"Engine Simulation");
    std::unordered_set<std::uint64_t> activePhysicsEntities;
@@ -82,7 +81,9 @@ void Engine::run(){
     }
     entity->rigidBody->velocity=body->velocity;
    }
-   scripts_.update(dt);
+   scripts_.synchronize(scene_);
+   scripts_.update(dt,scene_);
+  }
   }
   graphics_.beginEditorFrame();
   // Update the camera before the editor builds its gizmo and selection overlay.
@@ -134,17 +135,19 @@ void Engine::run(){
    }
   }
   graphics_.updateCamera(window_.nativeHandle(),dt,editor_.viewportInputAllowed(),focusPoint,focusRadius);
-  editor_.render(scene_,graphics_.camera());
+  editor_.render(scene_,graphics_.camera(),audio_,scripts_);
   const auto instances=scene_.renderInstances();
   if(!graphics_.drawFrame(window_.nativeHandle(),window_.consumeFramebufferResized(),
                           editor_.viewportAspect(),editor_.viewportRect(),instances,
-                          editor_.exposureEv(),editor_.shadowSettings(),editor_.screenSpaceSettings())){
+                          editor_.exposureEv(),editor_.shadowSettings(),editor_.screenSpaceSettings(),
+                          editor_.cloudSettings(),static_cast<float>(clock_.elapsedSeconds()))){
    std::cerr<<"The Vulkan frame loop reported a fatal error.\n";break;}
 
  }
  graphics_.waitIdle();
 }
 void Engine::shutdown(){
+  editor_.saveCurrentProject(scene_);
   graphics_.shutdown();
   crashReporter_.uninstall();
   audio_.stop();

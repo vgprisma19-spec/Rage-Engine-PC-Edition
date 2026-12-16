@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(RAGEEngine VERSION 0.19.0 LANGUAGES CXX)
+project(RAGEEngine VERSION 0.21.0 LANGUAGES C CXX)
 include(CTest)
 option(RAGE_BUILD_EDITOR "Build the RAGE desktop editor" ON)
 option(RAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -15,11 +15,59 @@ include(FetchContent)
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+
+# Broad, production-oriented model import. USD and VRML are opt-in upstream;
+# enable them explicitly so .usd/.usdz and .wrl/.x3dv are included in RAGE.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_USD_IMPORTER ON CACHE BOOL "" FORCE)
+# Assimp 6.0.6's optional VRML path pulls an external MeshLab clone and patch.
+# X3D remains enabled as an independent importer; VRML97 ASCII is parsed by RAGE.
+set(ASSIMP_BUILD_VRML_IMPORTER OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_X3D_IMPORTER ON CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_USD_VERBOSE_LOGS OFF CACHE BOOL "" FORCE)
+set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "" FORCE)
+set(ASSIMP_NO_EXPORT ON CACHE BOOL "" FORCE)
+set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "" FORCE)
+
+FetchContent_Declare(assimp
+ GIT_REPOSITORY https://github.com/assimp/assimp.git
+ GIT_TAG v6.0.6
+ GIT_SHALLOW TRUE)
+FetchContent_Declare(lua
+ GIT_REPOSITORY https://github.com/lua/lua.git
+ GIT_TAG v5.4.7
+ GIT_SHALLOW TRUE)
 FetchContent_Declare(glfw GIT_REPOSITORY https://github.com/glfw/glfw.git GIT_TAG 3.4 GIT_SHALLOW TRUE)
 FetchContent_Declare(glm GIT_REPOSITORY https://github.com/g-truc/glm.git GIT_TAG 1.0.1 GIT_SHALLOW TRUE)
-FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.90.9 GIT_SHALLOW TRUE)
+FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.90.9-docking GIT_SHALLOW TRUE)
 FetchContent_Declare(nlohmann_json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.11.3 GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(glfw glm nlohmann_json)
+FetchContent_MakeAvailable(glfw glm nlohmann_json assimp)
+FetchContent_GetProperties(lua)
+if(NOT lua_POPULATED)
+ FetchContent_Populate(lua)
+endif()
+
+# Lua 5.4 is built as a small static runtime for sandboxed per-entity scripts.
+add_library(rage_lua STATIC
+ ${lua_SOURCE_DIR}/lapi.c ${lua_SOURCE_DIR}/lauxlib.c ${lua_SOURCE_DIR}/lbaselib.c
+ ${lua_SOURCE_DIR}/lcode.c ${lua_SOURCE_DIR}/lcorolib.c ${lua_SOURCE_DIR}/lctype.c
+ ${lua_SOURCE_DIR}/ldblib.c ${lua_SOURCE_DIR}/ldebug.c ${lua_SOURCE_DIR}/ldo.c
+ ${lua_SOURCE_DIR}/ldump.c ${lua_SOURCE_DIR}/lfunc.c ${lua_SOURCE_DIR}/lgc.c
+ ${lua_SOURCE_DIR}/linit.c ${lua_SOURCE_DIR}/liolib.c ${lua_SOURCE_DIR}/llex.c
+ ${lua_SOURCE_DIR}/lmathlib.c ${lua_SOURCE_DIR}/lmem.c ${lua_SOURCE_DIR}/loadlib.c
+ ${lua_SOURCE_DIR}/lobject.c ${lua_SOURCE_DIR}/lopcodes.c ${lua_SOURCE_DIR}/loslib.c
+ ${lua_SOURCE_DIR}/lparser.c ${lua_SOURCE_DIR}/lstate.c ${lua_SOURCE_DIR}/lstring.c
+ ${lua_SOURCE_DIR}/lstrlib.c ${lua_SOURCE_DIR}/ltable.c ${lua_SOURCE_DIR}/ltablib.c
+ ${lua_SOURCE_DIR}/ltm.c ${lua_SOURCE_DIR}/lundump.c ${lua_SOURCE_DIR}/lutf8lib.c
+ ${lua_SOURCE_DIR}/lvm.c ${lua_SOURCE_DIR}/lzio.c)
+target_include_directories(rage_lua PUBLIC ${lua_SOURCE_DIR})
+set_target_properties(rage_lua PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+
 FetchContent_GetProperties(imgui)
 if(NOT imgui_POPULATED)
  FetchContent_Populate(imgui)
@@ -82,13 +130,13 @@ add_library(rage_core
  src/editor/EditorLayer.cpp src/platform/Window.cpp src/platform/InputSystem.cpp
  src/resources/ResourceManager.cpp
  src/render/Camera.cpp src/render/RenderGraph.cpp src/render/EnvironmentMap.cpp src/render/PhysicalAtmosphere.cpp src/render/VulkanContext.cpp
- src/scene/Scene.cpp src/physics/PhysicsWorld.cpp src/animation/Animation.cpp
+ src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp src/physics/PhysicsWorld.cpp src/animation/Animation.cpp
  src/ai/NavGraph.cpp src/scripting/ScriptSystem.cpp src/audio/AudioSystem.cpp
  src/network/UdpSocket.cpp src/localization/Localization.cpp src/debug/Profiler.cpp
  src/assets/AssetCooker.cpp src/ui/UiSystem.cpp src/debug/CrashReporter.cpp)
 add_dependencies(rage_core rage_shaders)
 target_include_directories(rage_core PUBLIC src)
-target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json winmm ws2_32 dbghelp windowscodecs ole32)
+target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json assimp::assimp rage_lua winmm ws2_32 dbghelp windowscodecs ole32 shell32)
 target_compile_definitions(rage_core PUBLIC GLFW_INCLUDE_VULKAN GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
 if(MSVC)
  target_compile_options(rage_core PRIVATE /W4 /permissive-)
@@ -120,14 +168,30 @@ if(RAGE_BUILD_EDITOR)
 endif()
 
 if(BUILD_TESTING)
- add_executable(rage_scene_tests tests/SceneHierarchyTests.cpp src/scene/Scene.cpp)
+ add_executable(rage_scene_tests tests/SceneHierarchyTests.cpp src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp)
  target_include_directories(rage_scene_tests PRIVATE src)
- target_link_libraries(rage_scene_tests PRIVATE glm::glm nlohmann_json::nlohmann_json)
+ target_link_libraries(rage_scene_tests PRIVATE glm::glm nlohmann_json::nlohmann_json assimp::assimp)
  target_compile_definitions(rage_scene_tests PRIVATE GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
  if(MSVC)
   target_compile_options(rage_scene_tests PRIVATE /W4 /permissive-)
  endif()
  add_test(NAME rage_scene_hierarchy_and_components COMMAND rage_scene_tests)
+
+ add_executable(rage_model_import_tests tests/ModelImporterTests.cpp src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp)
+ target_include_directories(rage_model_import_tests PRIVATE src)
+ target_link_libraries(rage_model_import_tests PRIVATE glm::glm nlohmann_json::nlohmann_json assimp::assimp)
+ if(MSVC)
+  target_compile_options(rage_model_import_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_model_import_formats_and_reload COMMAND rage_model_import_tests)
+
+ add_executable(rage_primitive_mesh_tests tests/PrimitiveMeshesTests.cpp src/scene/PrimitiveMeshes.cpp)
+ target_include_directories(rage_primitive_mesh_tests PRIVATE src)
+ target_link_libraries(rage_primitive_mesh_tests PRIVATE glm::glm)
+ if(MSVC)
+  target_compile_options(rage_primitive_mesh_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_primitive_mesh_catalog COMMAND rage_primitive_mesh_tests)
 
  add_executable(rage_render_graph_tests tests/RenderGraphTests.cpp src/render/RenderGraph.cpp)
  target_include_directories(rage_render_graph_tests PRIVATE src)
@@ -175,12 +239,39 @@ if(BUILD_TESTING)
  endif()
  add_test(NAME rage_shadow_cascade_settings COMMAND rage_shadow_settings_tests)
 
+ add_executable(rage_ui_canvas_tests tests/UiCanvasTests.cpp src/ui/UiSystem.cpp)
+ target_include_directories(rage_ui_canvas_tests PRIVATE src)
+ target_link_libraries(rage_ui_canvas_tests PRIVATE glm::glm nlohmann_json::nlohmann_json)
+ if(MSVC)
+  target_compile_options(rage_ui_canvas_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_ui_canvas_layout_and_persistence COMMAND rage_ui_canvas_tests)
+
+ add_executable(rage_cloud_settings_tests tests/CloudSettingsTests.cpp)
+ target_include_directories(rage_cloud_settings_tests PRIVATE src)
+ target_link_libraries(rage_cloud_settings_tests PRIVATE glm::glm)
+ if(MSVC)
+  target_compile_options(rage_cloud_settings_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_volumetric_cloud_settings COMMAND rage_cloud_settings_tests)
+
  add_executable(rage_cloud_noise_tests tests/CloudNoiseDataTests.cpp)
  target_include_directories(rage_cloud_noise_tests PRIVATE src)
  if(MSVC)
   target_compile_options(rage_cloud_noise_tests PRIVATE /W4 /permissive-)
  endif()
  add_test(NAME rage_cloud_noise_asset_validation COMMAND rage_cloud_noise_tests)
+
+ add_executable(rage_script_runtime_tests
+  tests/ScriptRuntimeTests.cpp
+  src/scripting/ScriptSystem.cpp
+  src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp)
+ target_include_directories(rage_script_runtime_tests PRIVATE src)
+ target_link_libraries(rage_script_runtime_tests PRIVATE glm::glm nlohmann_json::nlohmann_json assimp::assimp rage_lua)
+ if(MSVC)
+  target_compile_options(rage_script_runtime_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_lua_entity_script_runtime COMMAND rage_script_runtime_tests)
 
  add_executable(rage_foundation_tests
   tests/EngineFoundationTests.cpp
@@ -190,7 +281,8 @@ if(BUILD_TESTING)
   src/ai/NavGraph.cpp src/scripting/ScriptSystem.cpp
   src/resources/ResourceManager.cpp src/assets/AssetCooker.cpp src/ui/UiSystem.cpp)
  target_include_directories(rage_foundation_tests PRIVATE src)
- target_link_libraries(rage_foundation_tests PRIVATE glm::glm glfw)
+ target_sources(rage_foundation_tests PRIVATE src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp)
+ target_link_libraries(rage_foundation_tests PRIVATE glm::glm glfw nlohmann_json::nlohmann_json assimp::assimp rage_lua)
  if(MSVC)
   target_compile_options(rage_foundation_tests PRIVATE /W4 /permissive-)
  endif()

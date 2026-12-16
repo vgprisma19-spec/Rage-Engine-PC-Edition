@@ -41,6 +41,7 @@ struct MeshGeometry {
 
 struct MeshRendererComponent {
   std::string assetPath;
+  std::uint32_t assetMeshIndex{0};
   std::shared_ptr<MeshGeometry> geometry;
   glm::vec3 tint{1.0F};
   bool castShadows{true};
@@ -82,6 +83,11 @@ struct DirectionalLightComponent {
   bool castShadows{true};
 };
 
+struct ScriptComponent {
+  std::string assetPath;
+  bool enabled{true};
+};
+
 struct RigidBodyComponent {
   float mass{1.0F};
   float radius{0.5F};
@@ -102,6 +108,7 @@ struct Entity {
   std::optional<CameraComponent> camera;
   std::optional<DirectionalLightComponent> directionalLight;
   std::optional<RigidBodyComponent> rigidBody;
+  std::optional<ScriptComponent> script;
 };
 
 struct RenderInstance {
@@ -138,6 +145,7 @@ public:
   void restore(const SceneSnapshot& snapshot);
 
   bool importObj(const std::filesystem::path& path, std::string* error = nullptr);
+  bool importModel(const std::filesystem::path& path, std::string* error = nullptr);
   bool save(const std::filesystem::path& path, std::string* error = nullptr) const;
   bool load(const std::filesystem::path& path, std::string* error = nullptr);
 

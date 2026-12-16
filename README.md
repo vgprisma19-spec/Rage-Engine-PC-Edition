@@ -144,3 +144,14 @@ The mobile Phase 4.2 graphics archive is a reference for porting the atmosphere/
 - Expanded directional CSM to four cascades with overlapping transition coverage, configurable split lambda, shadow distance, blend width, slope depth bias and texel-scaled normal bias controls.
 - Added an optional cascade-color debug view in Inspector → Render Settings; global render settings remain accessible even with no selected object.
 - Automated tests cover camera bounds, cascade split distribution and cascade overlap math. Physical-GPU visual validation is still required.
+
+
+## RAGE PC 0.21 — Asset Pipeline, UI, Scripts and Volumetric Clouds
+
+- Multi-format static scene/mesh import through Assimp 6.0.6: glTF/GLB, FBX, USD-family, OBJ/MTL, DAE and X3D XML; a built-in ASCII VRML97/X3D Classic IndexedFaceSet path is included.
+- Dockable desktop editor workspace with File/Edit/Project/Window/Help menus.
+- Persisted 2D UI canvas with a visual hierarchy/inspector designer and interactive preview mode.
+- Per-entity Lua 5.4 behaviours with lifecycle callbacks, entity transform API, hot reload, instruction and memory budgets.
+- Procedural 3D volumetric cloud ray marching over the HDR sky, with self-shadowing and per-project controls.
+
+See [PC 0.21 implementation notes](docs/PC_0_21_ASSET_PIPELINE_UI_SCRIPTING_CLOUDS.md) for supported features and importer/runtime limitations.

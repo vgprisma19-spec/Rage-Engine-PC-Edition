@@ -1,8 +1,17 @@
 #include "scene/Scene.hpp"
+#include "scene/PrimitiveMeshes.hpp"
 
 #include <nlohmann/json.hpp>
+#include <assimp/Importer.hpp>
+#include <assimp/scene.h>
+#include <assimp/postprocess.h>
+#include <assimp/material.h>
+#include <assimp/pbrmaterial.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <cctype>
+#include <unordered_map>
 #include <array>
 #include <fstream>
 #include <limits>
@@ -236,6 +245,307 @@ std::shared_ptr<MeshGeometry> loadObjGeometry(const std::filesystem::path& path)
   return geometry;
 }
 
+std::vector<float> parseVrmlNumberList(const std::string& text) {
+  std::vector<float> values;
+  const char* cursor = text.c_str();
+  const char* end = cursor + text.size();
+  while (cursor < end) {
+    char* parsedEnd = nullptr;
+    const float value = std::strtof(cursor, &parsedEnd);
+    if (parsedEnd != cursor) {
+      if (std::isfinite(value)) values.push_back(value);
+      cursor = parsedEnd;
+    } else {
+      ++cursor;
+    }
+  }
+  return values;
+}
+
+std::optional<std::string> vrmlArrayField(const std::string& source, const std::string& field) {
+  const auto fieldPosition = source.find(field);
+  if (fieldPosition == std::string::npos) return std::nullopt;
+  const auto open = source.find('[', fieldPosition + field.size());
+  if (open == std::string::npos) return std::nullopt;
+  const auto close = source.find(']', open + 1);
+  if (close == std::string::npos) return std::nullopt;
+  return source.substr(open + 1, close - open - 1);
+}
+
+bool importVrml97IntoScene(Scene& scene, const std::filesystem::path& path,
+                           std::string* error) {
+  const SceneSnapshot before = scene.snapshot();
+  try {
+    const auto fileSize = std::filesystem::file_size(path);
+    if (fileSize == 0 || fileSize > 128ULL * 1024ULL * 1024ULL)
+      throw std::runtime_error("VRML file must be between 1 byte and 128 MiB.");
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Could not open VRML file.");
+    const std::string source((std::istreambuf_iterator<char>(input)),
+                             std::istreambuf_iterator<char>());
+    if (source.find("#VRML") == std::string::npos &&
+        source.find("#X3D") == std::string::npos)
+      throw std::runtime_error("The selected file is not an ASCII VRML97/X3D Classic document.");
+
+    Entity& modelRoot = scene.createEntity(path.stem().string(), EntityKind::Empty);
+    const std::uint64_t rootId = modelRoot.id;
+    std::size_t cursor = 0;
+    std::uint32_t meshNumber = 0;
+    while ((cursor = source.find("IndexedFaceSet", cursor)) != std::string::npos) {
+      const auto open = source.find('{', cursor);
+      if (open == std::string::npos) break;
+      std::size_t close = open + 1;
+      int depth = 1;
+      bool quoted = false;
+      for (; close < source.size() && depth > 0; ++close) {
+        const char ch = source[close];
+        if (ch == '"') quoted = !quoted;
+        if (quoted) continue;
+        if (ch == '{') ++depth;
+        else if (ch == '}') --depth;
+      }
+      if (depth != 0) throw std::runtime_error("VRML IndexedFaceSet has an unterminated node.");
+      const std::string node = source.substr(open + 1, close - open - 2);
+      cursor = close;
+
+      const auto pointText = vrmlArrayField(node, "point");
+      const auto indexText = vrmlArrayField(node, "coordIndex");
+      if (!pointText || !indexText) continue;
+      const auto positions = parseVrmlNumberList(*pointText);
+      const auto indices = parseVrmlNumberList(*indexText);
+      if (positions.size() < 9U || positions.size() % 3U != 0U || indices.size() < 3U) continue;
+
+      auto geometry = std::make_shared<MeshGeometry>();
+      const std::size_t vertexCount = positions.size() / 3U;
+      if (vertexCount > 4'000'000U) throw std::runtime_error("VRML mesh exceeds the 4-million-vertex limit.");
+      geometry->vertices.resize(vertexCount);
+      geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+      geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+      for (std::size_t index = 0; index < vertexCount; ++index) {
+        const glm::vec3 position{positions[index*3],positions[index*3+1],positions[index*3+2]};
+        geometry->vertices[index].position = position;
+        geometry->vertices[index].normal = glm::vec3(0.0F);
+        geometry->vertices[index].texCoord = {
+          position.x * 0.1F, position.z * 0.1F
+        };
+        geometry->boundsMin = glm::min(geometry->boundsMin, position);
+        geometry->boundsMax = glm::max(geometry->boundsMax, position);
+      }
+
+      std::vector<std::uint32_t> polygon;
+      const auto emitPolygon = [&]() {
+        if (polygon.size() < 3U) { polygon.clear(); return; }
+        for (std::size_t corner = 1; corner + 1 < polygon.size(); ++corner) {
+          const std::uint32_t a = polygon[0], b = polygon[corner], c = polygon[corner+1];
+          const glm::vec3 normal = glm::cross(
+            geometry->vertices[b].position - geometry->vertices[a].position,
+            geometry->vertices[c].position - geometry->vertices[a].position);
+          if (glm::dot(normal, normal) < 1.0e-12F) continue;
+          geometry->indices.insert(geometry->indices.end(), {a,b,c});
+          geometry->vertices[a].normal += normal;
+          geometry->vertices[b].normal += normal;
+          geometry->vertices[c].normal += normal;
+        }
+        polygon.clear();
+      };
+      for (const float rawIndex : indices) {
+        const int index = static_cast<int>(std::lround(rawIndex));
+        if (index == -1) {
+          emitPolygon();
+          continue;
+        }
+        if (index < 0 || static_cast<std::size_t>(index) >= vertexCount)
+          throw std::runtime_error("VRML coordIndex references a missing vertex.");
+        polygon.push_back(static_cast<std::uint32_t>(index));
+      }
+      emitPolygon();
+      if (geometry->indices.empty()) continue;
+      for (auto& vertex : geometry->vertices) {
+        const float length = glm::length(vertex.normal);
+        vertex.normal = length > 1.0e-6F ? vertex.normal / length : glm::vec3(0,1,0);
+      }
+
+      Entity& meshEntity = scene.createEntity(
+        "VRML Mesh " + std::to_string(meshNumber++), EntityKind::Mesh);
+      meshEntity.meshRenderer->assetPath = std::filesystem::absolute(path).lexically_normal().string();
+      meshEntity.meshRenderer->assetMeshIndex = meshNumber - 1U;
+      meshEntity.meshRenderer->geometry = std::move(geometry);
+      if (!scene.setParent(meshEntity.id, rootId, false))
+        throw std::runtime_error("Could not attach VRML mesh to scene root.");
+
+      if (meshEntity.material) {
+        const auto diffuse = node.find("diffuseColor");
+        if (diffuse != std::string::npos) {
+          std::istringstream colorStream(node.substr(diffuse + std::string("diffuseColor").size()));
+          glm::vec3 color;
+          if (colorStream >> color.x >> color.y >> color.z)
+            meshEntity.material->baseColor = {glm::clamp(color, glm::vec3(0.0F), glm::vec3(1.0F)), 1.0F};
+        }
+      }
+    }
+    if (meshNumber == 0) throw std::runtime_error(
+      "VRML97 file contains no IndexedFaceSet triangle geometry supported by this importer.");
+    if (error) error->clear();
+    return true;
+  } catch (const std::exception& exception) {
+    scene.restore(before);
+    if (error) *error = exception.what();
+    return false;
+  }
+}
+
+std::shared_ptr<MeshGeometry> loadVrml97MeshGeometry(
+    const std::filesystem::path& path, std::uint32_t meshIndex) {
+  const auto fileSize = std::filesystem::file_size(path);
+  if (fileSize == 0 || fileSize > 128ULL * 1024ULL * 1024ULL)
+    throw std::runtime_error("VRML file must be between 1 byte and 128 MiB.");
+  std::ifstream input(path, std::ios::binary);
+  if (!input) throw std::runtime_error("Could not open VRML file.");
+  const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+  if (source.find("#VRML") == std::string::npos &&
+      source.find("#X3D") == std::string::npos)
+    throw std::runtime_error("The selected file is not an ASCII VRML97/X3D Classic document.");
+
+  std::size_t cursor = 0;
+  std::uint32_t currentMesh = 0;
+  while ((cursor = source.find("IndexedFaceSet", cursor)) != std::string::npos) {
+    const auto open = source.find('{', cursor);
+    if (open == std::string::npos) break;
+    std::size_t close = open + 1;
+    int depth = 1;
+    bool quoted = false;
+    for (; close < source.size() && depth > 0; ++close) {
+      const char ch = source[close];
+      if (ch == '"') quoted = !quoted;
+      if (quoted) continue;
+      if (ch == '{') ++depth;
+      else if (ch == '}') --depth;
+    }
+    if (depth != 0) throw std::runtime_error("VRML IndexedFaceSet has an unterminated node.");
+    const std::string node = source.substr(open + 1, close - open - 2);
+    cursor = close;
+    const auto pointText = vrmlArrayField(node, "point");
+    const auto indexText = vrmlArrayField(node, "coordIndex");
+    if (!pointText || !indexText) continue;
+    const auto positions = parseVrmlNumberList(*pointText);
+    const auto indices = parseVrmlNumberList(*indexText);
+    if (positions.size() < 9U || positions.size() % 3U != 0U || indices.size() < 3U) continue;
+    if (currentMesh++ != meshIndex) continue;
+
+    auto geometry = std::make_shared<MeshGeometry>();
+    const std::size_t vertexCount = positions.size() / 3U;
+    if (vertexCount > 4'000'000U)
+      throw std::runtime_error("VRML mesh exceeds the 4-million-vertex limit.");
+    geometry->vertices.resize(vertexCount);
+    geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+    geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+    for (std::size_t index = 0; index < vertexCount; ++index) {
+      const glm::vec3 position{positions[index*3],positions[index*3+1],positions[index*3+2]};
+      geometry->vertices[index].position = position;
+      geometry->vertices[index].normal = glm::vec3(0.0F);
+      geometry->vertices[index].texCoord = {position.x * 0.1F, position.z * 0.1F};
+      geometry->boundsMin = glm::min(geometry->boundsMin, position);
+      geometry->boundsMax = glm::max(geometry->boundsMax, position);
+    }
+    std::vector<std::uint32_t> polygon;
+    const auto emitPolygon = [&]() {
+      if (polygon.size() < 3U) { polygon.clear(); return; }
+      for (std::size_t corner = 1; corner + 1 < polygon.size(); ++corner) {
+        const std::uint32_t a = polygon[0], b = polygon[corner], c = polygon[corner+1];
+        const glm::vec3 normal = glm::cross(
+          geometry->vertices[b].position - geometry->vertices[a].position,
+          geometry->vertices[c].position - geometry->vertices[a].position);
+        if (glm::dot(normal, normal) < 1.0e-12F) continue;
+        geometry->indices.insert(geometry->indices.end(), {a,b,c});
+        geometry->vertices[a].normal += normal;
+        geometry->vertices[b].normal += normal;
+        geometry->vertices[c].normal += normal;
+      }
+      polygon.clear();
+    };
+    for (const float rawIndex : indices) {
+      const int index = static_cast<int>(std::lround(rawIndex));
+      if (index == -1) { emitPolygon(); continue; }
+      if (index < 0 || static_cast<std::size_t>(index) >= vertexCount)
+        throw std::runtime_error("VRML coordIndex references a missing vertex.");
+      polygon.push_back(static_cast<std::uint32_t>(index));
+    }
+    emitPolygon();
+    if (geometry->indices.empty()) throw std::runtime_error("VRML IndexedFaceSet contains no triangles.");
+    for (auto& vertex : geometry->vertices) {
+      const float length = glm::length(vertex.normal);
+      vertex.normal = length > 1.0e-6F ? vertex.normal / length : glm::vec3(0,1,0);
+    }
+    return geometry;
+  }
+  throw std::runtime_error("Could not find the requested VRML IndexedFaceSet geometry.");
+}
+
+std::shared_ptr<MeshGeometry> loadAssimpMeshGeometry(
+    const std::filesystem::path& path, std::uint32_t meshIndex) {
+  Assimp::Importer importer;
+  constexpr unsigned int flags =
+    aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace |
+    aiProcess_JoinIdenticalVertices | aiProcess_ImproveCacheLocality |
+    aiProcess_ValidateDataStructure | aiProcess_FindInvalidData |
+    aiProcess_SortByPType | aiProcess_LimitBoneWeights | aiProcess_FlipUVs;
+  const aiScene* source = importer.ReadFile(path.string(), flags);
+  if (!source || meshIndex >= source->mNumMeshes || !source->mMeshes[meshIndex]) {
+    throw std::runtime_error("Could not reload imported mesh from " + path.string() +
+                             ": " + importer.GetErrorString());
+  }
+  const aiMesh* mesh = source->mMeshes[meshIndex];
+  if (!mesh->HasPositions() || mesh->mNumVertices == 0 ||
+      mesh->mNumVertices > 4'000'000U) {
+    throw std::runtime_error("Imported mesh has missing or unsupported vertex data.");
+  }
+  auto geometry = std::make_shared<MeshGeometry>();
+  geometry->vertices.reserve(mesh->mNumVertices);
+  const aiVector3D zero{0.0F, 0.0F, 0.0F};
+  for (unsigned int index = 0; index < mesh->mNumVertices; ++index) {
+    const aiVector3D& position = mesh->mVertices[index];
+    const aiVector3D& normal = mesh->HasNormals() ? mesh->mNormals[index] : aiVector3D(0, 1, 0);
+    const aiVector3D& uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][index] : zero;
+    const aiVector3D& tangent = mesh->HasTangentsAndBitangents() ? mesh->mTangents[index] : aiVector3D(1,0,0);
+    float sign = 1.0F;
+    if (mesh->HasTangentsAndBitangents()) {
+      const aiVector3D cross = normal ^ tangent;
+      sign = cross * mesh->mBitangents[index] < 0.0F ? -1.0F : 1.0F;
+    }
+    glm::vec3 color{0.78F, 0.80F, 0.86F};
+    if (mesh->HasVertexColors(0)) {
+      const aiColor4D& sourceColor = mesh->mColors[0][index];
+      color = {sourceColor.r, sourceColor.g, sourceColor.b};
+    }
+    const glm::vec3 normalValue{normal.x, normal.y, normal.z};
+    const float normalLength = glm::length(normalValue);
+    geometry->vertices.push_back({
+      {position.x, position.y, position.z}, color,
+      normalLength > 1.0e-6F ? normalValue / normalLength : glm::vec3(0,1,0),
+      {uv.x, uv.y}, {tangent.x, tangent.y, tangent.z, sign}
+    });
+  }
+  for (unsigned int faceIndex = 0; faceIndex < mesh->mNumFaces; ++faceIndex) {
+    const aiFace& face = mesh->mFaces[faceIndex];
+    if (face.mNumIndices != 3) continue;
+    for (unsigned int corner = 0; corner < 3; ++corner) {
+      const unsigned int vertexIndex = face.mIndices[corner];
+      if (vertexIndex >= mesh->mNumVertices) {
+        throw std::runtime_error("Imported model contains an invalid triangle index.");
+      }
+      geometry->indices.push_back(vertexIndex);
+    }
+  }
+  if (geometry->indices.empty()) throw std::runtime_error("Imported mesh contains no triangles.");
+  geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+  geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+  for (const auto& vertex : geometry->vertices) {
+    geometry->boundsMin = glm::min(geometry->boundsMin, vertex.position);
+    geometry->boundsMax = glm::max(geometry->boundsMax, vertex.position);
+  }
+  return geometry;
+}
+
 std::string portableAssetPath(const std::filesystem::path& path) {
   std::error_code error;
   const auto relative = std::filesystem::relative(path, std::filesystem::current_path(), error);
@@ -446,25 +756,256 @@ void Scene::restore(const SceneSnapshot& snapshotValue) {
   if (nextId_ == 0) nextId_ = 1;
 }
 
-bool Scene::importObj(const std::filesystem::path& path, std::string* error) {
+bool Scene::importModel(const std::filesystem::path& path, std::string* error) {
+  const std::string extension = [&]() {
+    std::string value = path.extension().string();
+    std::transform(value.begin(), value.end(), value.begin(),
+      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+  }();
+  if (extension == ".wrl" || extension == ".vrml" || extension == ".x3dv")
+    return importVrml97IntoScene(*this, path, error);
+  const SceneSnapshot before = snapshot();
   try {
-    auto geometry = loadObjGeometry(path);
-    Entity& entity = createEntity(path.stem().string(), EntityKind::Mesh);
-    if (!entity.meshRenderer) entity.meshRenderer.emplace();
-    entity.meshRenderer->assetPath = portableAssetPath(path);
-    entity.meshRenderer->geometry = std::move(geometry);
+    if (!std::filesystem::is_regular_file(path)) {
+      throw std::runtime_error("Model file does not exist: " + path.string());
+    }
+
+    Assimp::Importer importer;
+    importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE,
+      aiPrimitiveType_POINT | aiPrimitiveType_LINE);
+    constexpr unsigned int flags =
+      aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace |
+      aiProcess_JoinIdenticalVertices | aiProcess_ImproveCacheLocality |
+      aiProcess_ValidateDataStructure | aiProcess_FindInvalidData |
+      aiProcess_SortByPType | aiProcess_LimitBoneWeights | aiProcess_FlipUVs;
+    const aiScene* imported = importer.ReadFile(path.string(), flags);
+    if (!imported || !imported->mRootNode || (imported->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
+      throw std::runtime_error("Assimp could not import this model: " +
+                               std::string(importer.GetErrorString()));
+    }
+
+    const std::filesystem::path absoluteSource = std::filesystem::absolute(path);
+    const auto materialTexturePath = [&](const aiMaterial* material,
+                                         const aiScene* sourceScene,
+                                         aiTextureType requestedType,
+                                         aiTextureType fallbackType) -> std::string {
+      aiString textureName;
+      aiTextureType selectedType = requestedType;
+      if (!material || material->GetTexture(selectedType, 0, &textureName) != AI_SUCCESS) {
+        selectedType = fallbackType;
+        if (!material || material->GetTexture(selectedType, 0, &textureName) != AI_SUCCESS) return {};
+      }
+      const std::string authored = textureName.C_Str();
+      if (authored.empty()) return {};
+      if (authored[0] != '*') {
+        const std::filesystem::path referenced = std::filesystem::u8path(authored);
+        const auto resolved = referenced.is_absolute() ? referenced : absoluteSource.parent_path() / referenced;
+        return std::filesystem::absolute(resolved).lexically_normal().string();
+      }
+
+      std::size_t embeddedIndex = 0;
+      try { embeddedIndex = static_cast<std::size_t>(std::stoul(authored.substr(1))); }
+      catch (...) { return {}; }
+      if (embeddedIndex >= sourceScene->mNumTextures) return {};
+      const aiTexture* embedded = sourceScene->mTextures[embeddedIndex];
+      if (!embedded || embedded->mWidth == 0) return {};
+
+      const auto embeddedFolder = absoluteSource.parent_path() /
+        (absoluteSource.stem().string() + "_rage_embedded");
+      std::filesystem::create_directories(embeddedFolder);
+      std::string hint = embedded->achFormatHint;
+      std::transform(hint.begin(), hint.end(), hint.begin(),
+        [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+      std::filesystem::path extracted = embeddedFolder /
+        ("texture_" + std::to_string(embeddedIndex) + "." + (hint.empty() ? "bmp" : hint));
+      if (std::filesystem::exists(extracted)) return extracted.string();
+
+      if (embedded->mHeight == 0) {
+        std::ofstream output(extracted, std::ios::binary);
+        if (!output) return {};
+        output.write(reinterpret_cast<const char*>(embedded->pcData),
+                     static_cast<std::streamsize>(embedded->mWidth));
+        if (!output) return {};
+      } else {
+        // WIC can decode a simple uncompressed 32-bit BMP generated from aiTexel.
+        const std::uint32_t width = embedded->mWidth;
+        const std::uint32_t height = embedded->mHeight;
+        const std::uint64_t pixelBytes = static_cast<std::uint64_t>(width) * height * 4ULL;
+        if (width == 0 || height == 0 || pixelBytes > 512ULL * 1024ULL * 1024ULL) return {};
+        extracted.replace_extension(".bmp");
+        std::ofstream output(extracted, std::ios::binary);
+        if (!output) return {};
+        const auto put16 = [&output](std::uint16_t value) {
+          const char bytes[2]{static_cast<char>(value & 0xffU), static_cast<char>((value >> 8U) & 0xffU)};
+          output.write(bytes, 2);
+        };
+        const auto put32 = [&output](std::uint32_t value) {
+          const char bytes[4]{static_cast<char>(value & 0xffU), static_cast<char>((value >> 8U) & 0xffU),
+            static_cast<char>((value >> 16U) & 0xffU), static_cast<char>((value >> 24U) & 0xffU)};
+          output.write(bytes, 4);
+        };
+        const std::uint32_t fileBytes = static_cast<std::uint32_t>(54ULL + pixelBytes);
+        output.put('B'); output.put('M'); put32(fileBytes); put16(0); put16(0); put32(54);
+        put32(40); put32(width); put32(height); put16(1); put16(32); put32(0);
+        put32(static_cast<std::uint32_t>(pixelBytes)); put32(2835); put32(2835); put32(0); put32(0);
+        for (std::uint32_t y = height; y-- > 0;) {
+          for (std::uint32_t x = 0; x < width; ++x) {
+            const aiTexel& texel = embedded->pcData[static_cast<std::size_t>(y) * width + x];
+            const char bgra[4]{static_cast<char>(texel.b), static_cast<char>(texel.g),
+                               static_cast<char>(texel.r), static_cast<char>(texel.a)};
+            output.write(bgra, 4);
+          }
+        }
+        if (!output) return {};
+      }
+      return extracted.string();
+    };
+
+    std::function<void(const aiNode*, std::uint64_t)> importNode;
+    importNode = [&](const aiNode* sourceNode, std::uint64_t parentId) {
+      aiVector3D scaling{1.0F, 1.0F, 1.0F};
+      aiVector3D position{0.0F, 0.0F, 0.0F};
+      aiQuaternion orientation;
+      sourceNode->mTransformation.Decompose(scaling, orientation, position);
+
+      const std::string nodeName = sourceNode->mName.length > 0
+        ? sourceNode->mName.C_Str() : "Node";
+      Entity& group = createEntity(nodeName, EntityKind::Empty);
+      const std::uint64_t groupId = group.id;
+      group.transform.position = {position.x, position.y, position.z};
+      group.transform.rotation = glm::degrees(glm::eulerAngles(
+        glm::quat(orientation.w, orientation.x, orientation.y, orientation.z)));
+      group.transform.scale = {scaling.x, scaling.y, scaling.z};
+      if (parentId != 0 && !setParent(groupId, parentId, false)) {
+        throw std::runtime_error("Assimp node hierarchy contains an invalid parent relationship.");
+      }
+
+      for (unsigned int index = 0; index < sourceNode->mNumMeshes; ++index) {
+        const unsigned int meshIndex = sourceNode->mMeshes[index];
+        if (meshIndex >= imported->mNumMeshes) continue;
+        const aiMesh* sourceMesh = imported->mMeshes[meshIndex];
+        if (!sourceMesh || !sourceMesh->HasPositions() || sourceMesh->mNumVertices == 0) continue;
+        if (sourceMesh->mNumVertices > 4'000'000U) {
+          throw std::runtime_error("A mesh exceeds the current 4-million-vertex import limit.");
+        }
+
+        auto geometry = std::make_shared<MeshGeometry>();
+        geometry->vertices.reserve(sourceMesh->mNumVertices);
+        const aiVector3D zero{0.0F, 0.0F, 0.0F};
+        for (unsigned int vertexIndex = 0; vertexIndex < sourceMesh->mNumVertices; ++vertexIndex) {
+          const aiVector3D& p = sourceMesh->mVertices[vertexIndex];
+          const aiVector3D& n = sourceMesh->HasNormals() ? sourceMesh->mNormals[vertexIndex] : aiVector3D(0,1,0);
+          const aiVector3D& uv = sourceMesh->HasTextureCoords(0) ? sourceMesh->mTextureCoords[0][vertexIndex] : zero;
+          const aiVector3D& tangent = sourceMesh->HasTangentsAndBitangents()
+            ? sourceMesh->mTangents[vertexIndex] : aiVector3D(1,0,0);
+          float handedness = 1.0F;
+          if (sourceMesh->HasTangentsAndBitangents()) {
+            const aiVector3D bitangent = sourceMesh->mBitangents[vertexIndex];
+            const aiVector3D cross = n ^ tangent;
+            handedness = cross * bitangent < 0.0F ? -1.0F : 1.0F;
+          }
+          glm::vec3 color{0.78F, 0.80F, 0.86F};
+          if (sourceMesh->HasVertexColors(0)) {
+            const aiColor4D& sourceColor = sourceMesh->mColors[0][vertexIndex];
+            color = {sourceColor.r, sourceColor.g, sourceColor.b};
+          }
+          geometry->vertices.push_back({
+            {p.x, p.y, p.z}, color, glm::normalize(glm::vec3(n.x,n.y,n.z)),
+            {uv.x, uv.y}, {tangent.x,tangent.y,tangent.z,handedness}
+          });
+        }
+        for (unsigned int faceIndex = 0; faceIndex < sourceMesh->mNumFaces; ++faceIndex) {
+          const aiFace& face = sourceMesh->mFaces[faceIndex];
+          if (face.mNumIndices != 3) continue;
+          for (unsigned int corner = 0; corner < 3; ++corner) {
+            const unsigned int vertexIndex = face.mIndices[corner];
+            if (vertexIndex >= sourceMesh->mNumVertices) {
+              throw std::runtime_error("Assimp returned an out-of-range mesh index.");
+            }
+            geometry->indices.push_back(vertexIndex);
+          }
+        }
+        if (geometry->indices.empty()) continue;
+        geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+        geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+        for (const auto& vertex : geometry->vertices) {
+          geometry->boundsMin = glm::min(geometry->boundsMin, vertex.position);
+          geometry->boundsMax = glm::max(geometry->boundsMax, vertex.position);
+        }
+
+        const std::string meshName = sourceMesh->mName.length > 0
+          ? sourceMesh->mName.C_Str() : "Mesh_" + std::to_string(meshIndex);
+        Entity& meshEntity = createEntity(meshName, EntityKind::Mesh);
+        const std::uint64_t meshEntityId = meshEntity.id;
+        meshEntity.meshRenderer->assetPath = std::filesystem::absolute(path).lexically_normal().string();
+        meshEntity.meshRenderer->assetMeshIndex = meshIndex;
+        meshEntity.meshRenderer->geometry = std::move(geometry);
+        if (!setParent(meshEntityId, groupId, false)) {
+          throw std::runtime_error("Could not attach imported mesh to its source node.");
+        }
+
+        if (sourceMesh->mMaterialIndex < imported->mNumMaterials && meshEntity.material) {
+          const aiMaterial* sourceMaterial = imported->mMaterials[sourceMesh->mMaterialIndex];
+          aiColor4D baseColor(0.78F, 0.80F, 0.86F, 1.0F);
+          if (aiGetMaterialColor(sourceMaterial, AI_MATKEY_BASE_COLOR, &baseColor) != AI_SUCCESS) {
+            aiGetMaterialColor(sourceMaterial, AI_MATKEY_COLOR_DIFFUSE, &baseColor);
+          }
+          if (sourceMaterial && sourceMaterial->Get(AI_MATKEY_BASE_COLOR, baseColor) != AI_SUCCESS) {
+            sourceMaterial->Get(AI_MATKEY_COLOR_DIFFUSE, baseColor);
+          }
+          if (baseColor.a >= 0.0F) {
+            meshEntity.material->baseColor = {baseColor.r, baseColor.g, baseColor.b, baseColor.a};
+          }
+          float metallic = meshEntity.material->metallic;
+          float roughness = meshEntity.material->roughness;
+          if (sourceMaterial) {
+            sourceMaterial->Get(AI_MATKEY_METALLIC_FACTOR, metallic);
+            sourceMaterial->Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness);
+            aiColor3D emissive;
+            if (sourceMaterial->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS) {
+              meshEntity.material->emissiveColor = {emissive.r, emissive.g, emissive.b};
+            }
+            meshEntity.material->baseColorTexture = materialTexturePath(
+              sourceMaterial, imported, aiTextureType_BASE_COLOR, aiTextureType_DIFFUSE);
+            meshEntity.material->normalTexture = materialTexturePath(
+              sourceMaterial, imported, aiTextureType_NORMALS, aiTextureType_HEIGHT);
+            meshEntity.material->metallicRoughnessTexture = materialTexturePath(
+              sourceMaterial, imported, aiTextureType_UNKNOWN, aiTextureType_SPECULAR);
+          }
+          meshEntity.material->metallic = std::clamp(metallic, 0.0F, 1.0F);
+          meshEntity.material->roughness = std::clamp(roughness, 0.02F, 1.0F);
+        }
+      }
+
+      for (unsigned int child = 0; child < sourceNode->mNumChildren; ++child) {
+        importNode(sourceNode->mChildren[child], groupId);
+      }
+    };
+
+    Entity& modelRoot = createEntity(path.stem().string(), EntityKind::Empty);
+    const std::uint64_t rootId = modelRoot.id;
+    importNode(imported->mRootNode, rootId);
+    if (entities_.size() == before.entities.size() + 2U) {
+      throw std::runtime_error("The selected file contains no renderable triangle meshes.");
+    }
     return true;
   } catch (const std::exception& exception) {
+    restore(before);
     if (error) *error = exception.what();
     return false;
   }
+}
+
+bool Scene::importObj(const std::filesystem::path& path, std::string* error) {
+  return importModel(path, error);
 }
 
 bool Scene::save(const std::filesystem::path& path, std::string* error) const {
   try {
     Json root;
     root["format"] = "RAGE Scene";
-    root["version"] = 6;
+    root["version"] = 8;
     root["entities"] = Json::array();
 
     for (const auto& entity : entities_) {
@@ -472,6 +1013,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
       if (entity.meshRenderer) {
         components["meshRenderer"] = {
           {"assetPath", entity.meshRenderer->assetPath},
+          {"assetMeshIndex", entity.meshRenderer->assetMeshIndex},
           {"tint", toJson(entity.meshRenderer->tint)},
           {"castShadows", entity.meshRenderer->castShadows},
           {"receiveShadows", entity.meshRenderer->receiveShadows}
@@ -511,6 +1053,12 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
           {"color", toJson(entity.directionalLight->color)},
           {"intensity", entity.directionalLight->intensity},
           {"castShadows", entity.directionalLight->castShadows}
+        };
+      }
+      if (entity.script) {
+        components["script"] = {
+          {"assetPath", entity.script->assetPath},
+          {"enabled", entity.script->enabled}
         };
       }
       if (entity.rigidBody) {
@@ -568,13 +1116,14 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
     input >> root;
     const int version = root.value("version", 0);
     if (!root.is_object() || root.value("format", std::string{}) != "RAGE Scene" ||
-        (version < 1 || version > 6) || !root.contains("entities") ||
+        (version < 1 || version > 8) || !root.contains("entities") ||
         !root["entities"].is_array()) {
       throw std::runtime_error("Unsupported or invalid RAGE scene.");
     }
 
     std::vector<Entity> loadedEntities;
     loadedEntities.reserve(root["entities"].size());
+    std::unordered_map<std::string, std::shared_ptr<MeshGeometry>> geometryCache;
     std::uint64_t maximumId = 0;
 
     for (const auto& item : root["entities"]) {
@@ -611,6 +1160,7 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
           const auto& component = components["meshRenderer"];
           entity.meshRenderer.emplace();
           entity.meshRenderer->assetPath = component.value("assetPath", std::string{});
+          entity.meshRenderer->assetMeshIndex = component.value("assetMeshIndex", 0U);
           entity.meshRenderer->tint = fromJson(component.value("tint", Json{}), glm::vec3(1.0F));
           entity.meshRenderer->castShadows = component.value("castShadows", true);
           entity.meshRenderer->receiveShadows = component.value("receiveShadows", true);
@@ -661,6 +1211,12 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
           entity.directionalLight->intensity = component.value("intensity", 1.0F);
           entity.directionalLight->castShadows = component.value("castShadows", true);
         }
+        if (components.contains("script")) {
+          const auto& component = components["script"];
+          entity.script.emplace();
+          entity.script->assetPath = component.value("assetPath", std::string{});
+          entity.script->enabled = component.value("enabled", true);
+        }
         if (components.contains("rigidBody")) {
           const auto& component = components["rigidBody"];
           entity.rigidBody.emplace();
@@ -673,12 +1229,36 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
       }
 
       if (entity.meshRenderer && !entity.meshRenderer->assetPath.empty()) {
-        const std::filesystem::path assetPath(entity.meshRenderer->assetPath);
-        if (assetPath.extension() != ".obj" && assetPath.extension() != ".OBJ") {
-          throw std::runtime_error("This build can reload OBJ assets only: " +
-                                   entity.meshRenderer->assetPath);
+        const std::string& sourceAsset = entity.meshRenderer->assetPath;
+        if (sourceAsset.rfind("builtin://", 0) == 0) {
+          const std::string primitive = sourceAsset.substr(std::string("builtin://").size());
+          std::optional<PrimitiveType> primitiveType;
+          if (primitive == "Cube") primitiveType = PrimitiveType::Cube;
+          else if (primitive == "Plane") primitiveType = PrimitiveType::Plane;
+          else if (primitive == "UV Sphere") primitiveType = PrimitiveType::UvSphere;
+          else if (primitive == "Cylinder") primitiveType = PrimitiveType::Cylinder;
+          else if (primitive == "Cone") primitiveType = PrimitiveType::Cone;
+          else if (primitive == "Torus") primitiveType = PrimitiveType::Torus;
+          if (!primitiveType) throw std::runtime_error("Unknown RAGE built-in mesh: " + primitive);
+          entity.meshRenderer->geometry = createPrimitiveGeometry(*primitiveType);
+        } else {
+          const std::filesystem::path assetPath = std::filesystem::u8path(sourceAsset);
+          const std::string cacheKey = std::filesystem::absolute(assetPath).lexically_normal().string() +
+            "#" + std::to_string(entity.meshRenderer->assetMeshIndex);
+          const auto cached = geometryCache.find(cacheKey);
+          if (cached != geometryCache.end()) {
+            entity.meshRenderer->geometry = cached->second;
+          } else {
+            std::string extension = assetPath.extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+              [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            auto geometry = (extension == ".wrl" || extension == ".vrml" || extension == ".x3dv")
+              ? loadVrml97MeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex)
+              : loadAssimpMeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex);
+            geometryCache.emplace(cacheKey, geometry);
+            entity.meshRenderer->geometry = std::move(geometry);
+          }
         }
-        entity.meshRenderer->geometry = loadObjGeometry(assetPath);
       }
 
       maximumId = std::max(maximumId, entity.id);
