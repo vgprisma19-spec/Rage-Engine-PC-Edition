@@ -2331,7 +2331,7 @@ bool VulkanContext::createScreenSpaceResources() {
         frame.uniformBuffer, frame.uniformMemory)) return false;
   }
 
-  std::array<VkDescriptorSetLayoutBinding, 11> bindings{};
+  std::array<VkDescriptorSetLayoutBinding, 13> bindings{};
   bindings[0].binding = 0;
   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   bindings[0].descriptorCount = 1;
@@ -2351,7 +2351,7 @@ bool VulkanContext::createScreenSpaceResources() {
 
   const std::array<VkDescriptorPoolSize, 2> poolSizes{{
     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<std::uint32_t>(count)},
-    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 10U)}
+    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 12U)}
   }};
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool.maxSets = static_cast<std::uint32_t>(count);
@@ -2404,6 +2404,7 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
   if (imageIndex >= screenSpaceFrames_.size() ||
       imageIndex >= hdrImageViews_.size() || imageIndex >= depthImageViews_.size() ||
       imageIndex >= gbufferNormalViews_.size() || imageIndex >= gbufferAlbedoViews_.size() ||
+      imageIndex >= gbufferMotionViews_.size() ||
       depthPyramids_.empty() || ssgiTargets_.empty()) return false;
 
   const auto safeSettings = render::sanitizeScreenSpaceSettings(settings);
@@ -2434,8 +2435,10 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
       ? 1.0F : 0.0F
   };
 
-  const bool historyCanBeUsed = hasSsgiHistory_ &&
-    safeSettings.indirectLightingEnabled &&
+  const bool temporalEffectsEnabled =
+    (safeSettings.indirectLightingEnabled && safeSettings.indirectStrength > 0.0F) ||
+    (safeSettings.reflectionsEnabled && safeSettings.reflectionStrength > 0.0F);
+  const bool historyCanBeUsed = hasSsgiHistory_ && temporalEffectsEnabled &&
     previousSsgiHistoryImageIndex_ < ssgiTargets_.size() &&
     previousSsgiHistoryImageIndex_ != imageIndex;
   const std::uint32_t historyIndex = historyCanBeUsed
@@ -2468,7 +2471,7 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
 
   if (imageIndex >= depthPyramids_.size() ||
       depthPyramids_[imageIndex].fullView == VK_NULL_HANDLE) return false;
-  const std::array<VkDescriptorImageInfo, 10> images{{
+  const std::array<VkDescriptorImageInfo, 12> images{{
     {hdrSampler_, hdrImageViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {depthSampler_, depthImageViews_[imageIndex], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
     {screenSpaceSampler_, gbufferNormalViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -2479,9 +2482,11 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
     {depthPyramidSampler_, depthPyramids_[imageIndex].fullView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {screenSpaceSampler_, ssgiTargets_[historyIndex].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {depthSampler_, depthImageViews_[historyIndex], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
-    {depthSampler_, gbufferNormalViews_[historyIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+    {depthSampler_, gbufferNormalViews_[historyIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {screenSpaceSampler_, gbufferMotionViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {screenSpaceSampler_, ssrTargets_[historyIndex].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
   }};
-  std::array<VkWriteDescriptorSet, 11> writes{};
+  std::array<VkWriteDescriptorSet, 13> writes{};
   writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   writes[0].dstSet = frame.descriptorSet;
   writes[0].dstBinding = 0;
