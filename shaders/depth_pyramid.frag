@@ -17,7 +17,7 @@ void main() {
     for (int x = 0; x < 2; ++x) {
       ivec2 pixel = min(base + ivec2(x, y), sourceSize - 1);
       vec4 sampleValue = texelFetch(sourceDepthOrRange, pixel, 0);
-      float sampleMinimum = settings.sourceIsRange != 0 ? sampleValue.r : sampleValue.r;
+      float sampleMinimum = sampleValue.r;
       float sampleMaximum = settings.sourceIsRange != 0 ? sampleValue.g : sampleValue.r;
       minimumDepth = min(minimumDepth, sampleMinimum);
       maximumDepth = max(maximumDepth, sampleMaximum);
