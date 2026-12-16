@@ -510,6 +510,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio)
   renderInspector(scene, right, viewportHeight, display.x - right);
   renderViewport(scene, camera, left, top, viewportWidth, viewportHeight);
   renderContentBrowser(scene, left, display.y - bottom, viewportWidth, bottom);
+  if (uiDesignerVisible_) renderUiDesigner();
   ImGui::Render();
 }
 
@@ -618,6 +619,8 @@ bool EditorLayer::createNewProject(Scene& scene) {
     }
     activeProjectPath_ = root;
     scenePath_ = sceneFile.string();
+    uiCanvas_ = UiCanvas{};
+    uiDesignerVisible_ = false;
     projectLoaded_ = true;
     projectManagerOpen_ = false;
     selectedEntity_ = startupCubeId;
@@ -632,6 +635,7 @@ bool EditorLayer::createNewProject(Scene& scene) {
     audioPreviewPath_.clear();
     audioLooping_ = false;
     saveProjectSettings();
+    saveUiCanvas();
     addRecentProject(manifest);
     projectManagerStatus_.clear();
     statusMessage_ = "Created project " + projectName;
@@ -679,6 +683,8 @@ bool EditorLayer::openProject(Scene& scene, const std::filesystem::path& manifes
     }
     activeProjectPath_ = root;
     scenePath_ = sceneFile.string();
+    loadUiCanvas();
+    uiDesignerVisible_ = false;
     projectLoaded_ = true;
     projectManagerOpen_ = false;
     selectedEntity_ = scene.entities().empty() ? 0 : scene.entities().front().id;
@@ -1050,7 +1056,12 @@ void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, float width,
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("UI")) {
-      ImGui::TextWrapped("Editor layout and theme settings will be added here.");
+      ImGui::TextDisabled("2D GAME UI COMPOSER");
+      ImGui::TextWrapped("Create HUDs, menus, buttons, images, sliders and responsive panels. The canvas is saved separately from the 3D scene.");
+      if (ImGui::Button("OPEN UI DESIGNER", {-1.0F, 32.0F})) uiDesignerVisible_ = true;
+      if (ImGui::Button("SAVE UI CANVAS", {-1.0F, 28.0F})) saveUiCanvas();
+      ImGui::TextDisabled("%zu elements | %s", uiCanvas_.elements().size(),
+        (activeProjectPath_ / "Assets/UI/Main.rageui.json").string().c_str());
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("EFFECTS")) {
@@ -2205,10 +2216,250 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
   ImGui::End();
 }
 
+void EditorLayer::saveUiCanvas() {
+  if (!projectLoaded_ || activeProjectPath_.empty()) return;
+  std::string error;
+  const auto path = activeProjectPath_ / "Assets" / "UI" / "Main.rageui.json";
+  if (uiCanvas_.save(path, &error)) statusMessage_ = "Saved UI canvas: " + path.filename().string();
+  else statusMessage_ = "UI canvas save failed: " + error;
+}
+
+void EditorLayer::loadUiCanvas() {
+  uiCanvas_ = UiCanvas{};
+  selectedUiElement_ = 0;
+  if (activeProjectPath_.empty()) return;
+  const auto path = activeProjectPath_ / "Assets" / "UI" / "Main.rageui.json";
+  if (!std::filesystem::is_regular_file(path)) return;
+  std::string error;
+  if (!uiCanvas_.load(path, &error)) {
+    projectManagerStatus_ = "UI canvas could not be loaded: " + error;
+  }
+}
+
+void EditorLayer::renderUiDesigner() {
+  ImGui::SetNextWindowSize({1120.0F, 720.0F}, ImGuiCond_FirstUseEver);
+  ImGui::Begin("RAGE UI Designer", &uiDesignerVisible_, ImGuiWindowFlags_NoCollapse);
+  ImGui::TextDisabled("CANVAS  |  1920 x 1080 DESIGN SPACE");
+  if (ImGui::Button("+ Panel")) {
+    auto& element = uiCanvas_.create(UiElementType::Panel, "Panel");
+    element.position = {100.0F, 100.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Text")) {
+    auto& element = uiCanvas_.create(UiElementType::Text, "Text");
+    element.position = {140.0F, 130.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Button")) {
+    auto& element = uiCanvas_.create(UiElementType::Button, "New Button");
+    element.position = {140.0F, 210.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Image")) {
+    auto& element = uiCanvas_.create(UiElementType::Image, "Image");
+    element.position = {140.0F, 300.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Progress")) {
+    auto& element = uiCanvas_.create(UiElementType::ProgressBar, "Loading");
+    element.position = {140.0F, 500.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Checkbox")) {
+    auto& element = uiCanvas_.create(UiElementType::Checkbox, "Enable sound");
+    element.position = {140.0F, 560.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("+ Slider")) {
+    auto& element = uiCanvas_.create(UiElementType::Slider, "Music volume");
+    element.position = {140.0F, 620.0F};
+    selectedUiElement_ = element.id;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("SAVE CANVAS")) saveUiCanvas();
+
+  ImGui::Separator();
+  if (ImGui::BeginTable("UiDesignerColumns", 3,
+      ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV |
+      ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Hierarchy", ImGuiTableColumnFlags_WidthFixed, 205.0F);
+    ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch, 2.0F);
+    ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthFixed, 260.0F);
+    ImGui::TableNextRow();
+
+    ImGui::TableSetColumnIndex(0);
+    ImGui::TextDisabled("ELEMENT TREE");
+    ImGui::BeginChild("UiHierarchyList", {0.0F, -1.0F}, true);
+    for (const auto& element : uiCanvas_.elements()) {
+      const char* prefix = element.type == UiElementType::Panel ? "[P] " :
+        element.type == UiElementType::Text ? "[T] " :
+        element.type == UiElementType::Button ? "[B] " :
+        element.type == UiElementType::Image ? "[I] " :
+        element.type == UiElementType::ProgressBar ? "[Progress] " :
+        element.type == UiElementType::Checkbox ? "[Check] " : "[Slider] ";
+      const std::string label = std::string(prefix) +
+        (element.text.empty() ? "Element" : element.text) + "##" + std::to_string(element.id);
+      if (ImGui::Selectable(label.c_str(), selectedUiElement_ == element.id)) {
+        selectedUiElement_ = element.id;
+        std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\0');
+        std::copy_n(element.text.c_str(), std::min(element.text.size(), uiElementTextBuffer_.size() - 1U),
+                    uiElementTextBuffer_.data());
+      }
+    }
+    ImGui::EndChild();
+
+    ImGui::TableSetColumnIndex(1);
+    ImGui::TextDisabled("LIVE LAYOUT PREVIEW");
+    ImGui::BeginChild("UiCanvasPreview", {0.0F, -1.0F}, true,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const ImVec2 canvasOrigin = ImGui::GetCursorScreenPos();
+    ImVec2 canvasSize = ImGui::GetContentRegionAvail();
+    canvasSize.x = std::max(canvasSize.x, 320.0F);
+    canvasSize.y = std::max(canvasSize.y, 220.0F);
+    const float scale = std::min(canvasSize.x / 1920.0F, canvasSize.y / 1080.0F);
+    const ImVec2 logicalCanvas{1920.0F * scale, 1080.0F * scale};
+    const ImVec2 canvasEnd{canvasOrigin.x + logicalCanvas.x, canvasOrigin.y + logicalCanvas.y};
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(canvasOrigin, canvasEnd, IM_COL32(18, 21, 30, 255), 5.0F);
+    draw->AddRect(canvasOrigin, canvasEnd, IM_COL32(112, 93, 170, 255), 5.0F, 0, 1.5F);
+    for (const auto& element : uiCanvas_.elements()) {
+      if (!element.visible) continue;
+      const UiRect rect = uiCanvas_.absoluteRect(element.id);
+      const ImVec2 p0{canvasOrigin.x + rect.position.x * scale,
+                      canvasOrigin.y + rect.position.y * scale};
+      const ImVec2 p1{p0.x + rect.size.x * scale, p0.y + rect.size.y * scale};
+      const float alpha = element.opacity * element.backgroundColor.a;
+      const ImU32 fill = ImGui::ColorConvertFloat4ToU32({
+        element.backgroundColor.r, element.backgroundColor.g,
+        element.backgroundColor.b, alpha
+      });
+      const ImU32 textColor = ImGui::ColorConvertFloat4ToU32(element.textColor);
+      const bool selected = selectedUiElement_ == element.id;
+      const float radius = element.cornerRadius * scale;
+      switch (element.type) {
+        case UiElementType::Panel:
+          draw->AddRectFilled(p0, p1, fill, radius);
+          break;
+        case UiElementType::Text:
+          break;
+        case UiElementType::Button:
+          draw->AddRectFilled(p0, p1, fill, radius);
+          draw->AddText({p0.x + 10.0F * scale, p0.y + 8.0F * scale}, textColor, element.text.c_str());
+          break;
+        case UiElementType::Image:
+          draw->AddRectFilled(p0, p1, IM_COL32(50, 59, 78, 255), radius);
+          draw->AddRect(p0, p1, IM_COL32(142, 150, 178, 255), radius);
+          draw->AddText({p0.x + 8.0F, p0.y + 8.0F}, textColor,
+                        element.assetPath.empty() ? "IMAGE ASSET" : element.assetPath.c_str());
+          break;
+        case UiElementType::ProgressBar: {
+          draw->AddRectFilled(p0, p1, IM_COL32(45, 51, 66, 255), radius);
+          const ImVec2 progressEnd{p0.x + (p1.x - p0.x) * std::clamp(element.value, 0.0F, 1.0F), p1.y};
+          draw->AddRectFilled(p0, progressEnd, fill, radius);
+          break;
+        }
+        case UiElementType::Checkbox:
+          draw->AddRectFilled(p0, p1, fill, radius);
+          draw->AddRect({p0.x + 7.0F, p0.y + 7.0F},
+                        {p0.x + 23.0F, p0.y + 23.0F}, textColor, 2.0F);
+          if (element.value >= 0.5F) draw->AddLine({p0.x + 9.0F, p0.y + 15.0F},
+            {p0.x + 21.0F, p0.y + 15.0F}, textColor, 2.0F);
+          draw->AddText({p0.x + 31.0F, p0.y + 8.0F}, textColor, element.text.c_str());
+          break;
+        case UiElementType::Slider: {
+          draw->AddRectFilled(p0, p1, fill, radius);
+          const float centerY = (p0.y + p1.y) * 0.5F;
+          draw->AddLine({p0.x + 12.0F, centerY}, {p1.x - 12.0F, centerY}, textColor, 2.0F);
+          const float amount = (element.value - element.minimum) /
+            std::max(element.maximum - element.minimum, 0.0001F);
+          const float knobX = p0.x + 12.0F + std::clamp(amount,0.0F,1.0F) * std::max(p1.x-p0.x-24.0F,1.0F);
+          draw->AddCircleFilled({knobX, centerY}, std::max(4.0F, 7.0F * scale), textColor);
+          draw->AddText({p0.x + 7.0F, p0.y + 3.0F}, textColor, element.text.c_str());
+          break;
+        }
+      }
+      if (element.type == UiElementType::Text) {
+        draw->AddText(nullptr, element.fontSize * scale, p0, textColor, element.text.c_str());
+      }
+      if (selected) draw->AddRect(p0, p1, IM_COL32(190, 157, 255, 255), 1.0F, 0, 2.0F);
+    }
+
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
+        ImGui::IsWindowHovered() &&
+        mouse.x >= canvasOrigin.x && mouse.y >= canvasOrigin.y &&
+        mouse.x <= canvasEnd.x && mouse.y <= canvasEnd.y) {
+      const glm::vec2 logicalPoint{
+        (mouse.x - canvasOrigin.x) / scale,
+        (mouse.y - canvasOrigin.y) / scale
+      };
+      const auto hit = uiCanvas_.hitTest(logicalPoint);
+      if (hit) {
+        selectedUiElement_ = *hit;
+        if (const UiElement* element = uiCanvas_.find(*hit)) {
+          std::fill(uiElementTextBuffer_.begin(), uiElementTextBuffer_.end(), '\0');
+          std::copy_n(element->text.c_str(), std::min(element->text.size(), uiElementTextBuffer_.size() - 1U),
+                      uiElementTextBuffer_.data());
+        }
+      }
+    }
+    ImGui::Dummy(logicalCanvas);
+    ImGui::EndChild();
+
+    ImGui::TableSetColumnIndex(2);
+    ImGui::TextDisabled("INSPECTOR");
+    UiElement* selected = uiCanvas_.find(selectedUiElement_);
+    if (!selected) {
+      ImGui::TextWrapped("Select an element in the hierarchy or preview.");
+    } else {
+      ImGui::Text("ID: %llu", static_cast<unsigned long long>(selected->id));
+      const char* anchors[] = {"Top Left","Top Center","Top Right","Middle Left","Center",
+        "Middle Right","Bottom Left","Bottom Center","Bottom Right"};
+      int anchor = static_cast<int>(selected->anchor);
+      if (ImGui::Combo("Anchor", &anchor, anchors, IM_ARRAYSIZE(anchors)))
+        selected->anchor = static_cast<UiAnchor>(anchor);
+      ImGui::InputText("Text / Label", uiElementTextBuffer_.data(), uiElementTextBuffer_.size());
+      selected->text = uiElementTextBuffer_.data();
+      ImGui::DragFloat2("Position", &selected->position.x, 1.0F);
+      ImGui::DragFloat2("Size", &selected->size.x, 1.0F, 1.0F, 8192.0F);
+      ImGui::ColorEdit4("Background", &selected->backgroundColor.x);
+      ImGui::ColorEdit4("Text Color", &selected->textColor.x);
+      ImGui::SliderFloat("Opacity", &selected->opacity, 0.0F, 1.0F);
+      ImGui::SliderFloat("Corner Radius", &selected->cornerRadius, 0.0F, 64.0F);
+      ImGui::SliderFloat("Font Size", &selected->fontSize, 6.0F, 160.0F);
+      if (selected->type == UiElementType::ProgressBar ||
+          selected->type == UiElementType::Checkbox ||
+          selected->type == UiElementType::Slider) {
+        ImGui::SliderFloat("Value", &selected->value, 0.0F, 1.0F);
+      }
+      if (selected->type == UiElementType::Slider) {
+        ImGui::DragFloat("Minimum", &selected->minimum, 0.1F);
+        ImGui::DragFloat("Maximum", &selected->maximum, 0.1F);
+        selected->maximum = std::max(selected->maximum, selected->minimum + 0.0001F);
+      }
+      ImGui::Checkbox("Visible", &selected->visible);
+      ImGui::Checkbox("Enabled", &selected->enabled);
+      if (ImGui::Button("DELETE ELEMENT", {-1.0F, 28.0F})) {
+        uiCanvas_.remove(selected->id);
+        selectedUiElement_ = 0;
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::End();
+}
+
 void EditorLayer::saveCurrentProject(const Scene& scene) {
   if (!projectLoaded_) return;
   saveScene(scene);
   saveProjectSettings();
+  saveUiCanvas();
 }
 
 void EditorLayer::saveScene(const Scene& scene) {
@@ -2221,6 +2472,7 @@ void EditorLayer::saveScene(const Scene& scene) {
   if (scene.save(scenePath_, &error)) {
     statusMessage_ = "Saved " + scenePath_;
     saveProjectSettings();
+    saveUiCanvas();
   }
   else statusMessage_ = "Save failed: " + error;
 }
