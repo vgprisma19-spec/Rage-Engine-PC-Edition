@@ -166,9 +166,7 @@ std::optional<std::uint64_t> UiCanvas::hitTest(const glm::vec2& point) const {
 std::optional<std::uint64_t> UiCanvas::hitTest(
     const glm::vec2& point, const glm::vec2& referenceResolution) const {
   for (auto it = elements_.rbegin(); it != elements_.rend(); ++it) {
-    if (!it->visible || !it->enabled ||
-        (it->type != UiElementType::Button && it->type != UiElementType::Checkbox &&
-         it->type != UiElementType::Slider)) continue;
+    if (!it->visible) continue;
     const UiRect rect = absoluteRect(it->id, referenceResolution);
     const glm::vec2 local = point - rect.position;
     if (local.x >= 0.0F && local.y >= 0.0F &&
