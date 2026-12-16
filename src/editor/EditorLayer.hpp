@@ -2,6 +2,7 @@
 
 #include "render/Camera.hpp"
 #include "render/ShadowSettings.hpp"
+#include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
 
 #include <cstdint>
@@ -24,6 +25,7 @@ public:
   [[nodiscard]] std::uint64_t selectedEntity() const { return selectedEntity_; }
   [[nodiscard]] float exposureEv() const { return exposureEv_; }
   [[nodiscard]] const render::ShadowSettings& shadowSettings() const { return shadowSettings_; }
+  [[nodiscard]] const render::ScreenSpaceSettings& screenSpaceSettings() const { return screenSpaceSettings_; }
 
 private:
   enum class GizmoMode { Translate, Rotate, Scale };
@@ -83,6 +85,7 @@ private:
   float scaleSnapStep_{0.1F};
   float exposureEv_{0.0F};
   render::ShadowSettings shadowSettings_{};
+  render::ScreenSpaceSettings screenSpaceSettings_{};
   SceneSnapshot gizmoBeforeSnapshot_;
   SceneSnapshot inspectorBeforeSnapshot_;
   bool inspectorEditActive_{false};
