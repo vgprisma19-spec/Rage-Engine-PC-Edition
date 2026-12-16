@@ -44,6 +44,10 @@ FetchContent_Declare(glm GIT_REPOSITORY https://github.com/g-truc/glm.git GIT_TA
 FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.90.9-docking GIT_SHALLOW TRUE)
 FetchContent_Declare(nlohmann_json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.11.3 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(glfw glm nlohmann_json assimp)
+FetchContent_GetProperties(lua)
+if(NOT lua_POPULATED)
+ FetchContent_Populate(lua)
+endif()
 
 # Lua 5.4 is built as a small static runtime for sandboxed per-entity scripts.
 add_library(rage_lua STATIC
