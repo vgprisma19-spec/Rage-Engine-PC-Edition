@@ -92,3 +92,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+# Extraction is intentionally deterministic and safe to rerun.
