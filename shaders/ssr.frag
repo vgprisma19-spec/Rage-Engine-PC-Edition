@@ -18,9 +18,10 @@ layout(set = 0, binding = 3) uniform sampler2D normalRoughness;
 layout(set = 0, binding = 4) uniform sampler2D albedoMetallic;
 layout(set = 0, binding = 5) uniform samplerCube prefilteredEnvironment;
 layout(set = 0, binding = 6) uniform sampler2D brdfIntegrationLut;
+layout(set = 0, binding = 7) uniform sampler2D depthHierarchy;
 
 const float PI = 3.14159265359;
-const int MAX_STEPS = 56;
+const int MAX_STEPS = 96;
 const int BINARY_REFINEMENT_STEPS = 5;
 
 vec3 reconstructWorldPosition(vec2 sceneUv, float depth) {
@@ -103,17 +104,57 @@ void main() {
   vec2 hitUv = vec2(0.0);
   vec3 hitPosition = vec3(0.0);
   bool hit = false;
+  int currentMip = max(textureQueryLevels(depthHierarchy) - 1, 0);
 
+  // Hierarchical-Z traversal. Coarse cells whose nearest surface is still
+  // behind the ray are skipped in screen space; possible intersections descend
+  // toward mip zero before the full-resolution thickness test.
   for (int stepIndex = 0; stepIndex < MAX_STEPS; ++stepIndex) {
-    float normalizedStep = (float(stepIndex) + 1.0) / float(MAX_STEPS);
-    currentT = maxDistance * normalizedStep * normalizedStep;
+    if (currentT >= maxDistance) break;
     vec3 rayPosition = rayOrigin + reflectionDirection * currentT;
     vec2 sampleUv;
     float rayDepth;
     if (!projectWorld(rayPosition, sampleUv, rayDepth)) break;
 
+    vec2 depthRange = textureLod(depthHierarchy, sampleUv, float(currentMip)).rg;
+    vec3 thicknessProbe = rayPosition + reflectionDirection * thickness;
+    vec2 thicknessUv;
+    float thicknessDepth;
+    float depthTolerance = 0.00002;
+    if (projectWorld(thicknessProbe, thicknessUv, thicknessDepth)) {
+      depthTolerance = max(abs(thicknessDepth - rayDepth), depthTolerance);
+    }
+
+    // The ray is in front of every surface in this cell. Estimate its screen
+    // velocity and advance past the cell footprint instead of stepping uniformly.
+    if (rayDepth < depthRange.x - depthTolerance) {
+      vec2 nextUv;
+      float nextDepth;
+      float probeDistance = max(thickness, 0.05);
+      float pixelsPerWorldUnit = 0.01;
+      if (projectWorld(rayPosition + reflectionDirection * probeDistance,
+                       nextUv, nextDepth)) {
+        pixelsPerWorldUnit = length((nextUv - sampleUv) * ss.screenInfo.xy) /
+                             probeDistance;
+      }
+      float cellPixels = 2.0 * exp2(float(currentMip));
+      float advance = clamp(cellPixels * 0.75 / max(pixelsPerWorldUnit, 0.01),
+                            max(thickness * 0.25, 0.02), maxDistance * 0.1);
+      previousT = currentT;
+      currentT += advance;
+      currentMip = min(currentMip + 1, max(textureQueryLevels(depthHierarchy) - 1, 0));
+      continue;
+    }
+
+    if (currentMip > 0) {
+      --currentMip;
+      continue;
+    }
+
+    // Mip zero contains a conservative 2x2 full-resolution depth interval.
+    // Confirm against the actual depth texel before accepting the hit.
     float sceneZ = texture(sceneDepth, sampleUv).r;
-    if (sceneZ < 0.999999 && rayDepth > sceneZ) {
+    if (sceneZ < 0.999999 && rayDepth >= sceneZ) {
       vec3 scenePosition;
       float delta = depthDeltaAt(rayPosition, sampleUv, scenePosition);
       if (delta >= 0.0 && delta <= thickness + currentT * 0.002) {
@@ -137,7 +178,7 @@ void main() {
             vec3 candidateSurface;
             float candidateDelta = depthDeltaAt(middlePosition, middleUv, candidateSurface);
             highT = middleT;
-            if (candidateDelta >= 0.0) {
+            if (candidateDelta >= 0.0 && candidateDelta <= thickness + middleT * 0.002) {
               refinedUv = middleUv;
               refinedPosition = candidateSurface;
             }
@@ -150,7 +191,19 @@ void main() {
         break;
       }
     }
+
+    // No exact hit in the finest cell: continue by a small projected pixel step.
+    vec2 nextUv;
+    float nextDepth;
+    float probeDistance = max(thickness * 0.5, 0.025);
+    float pixelsPerWorldUnit = 0.01;
+    if (projectWorld(rayPosition + reflectionDirection * probeDistance,
+                     nextUv, nextDepth)) {
+      pixelsPerWorldUnit = length((nextUv - sampleUv) * ss.screenInfo.xy) /
+                           probeDistance;
+    }
     previousT = currentT;
+    currentT += clamp(0.75 / max(pixelsPerWorldUnit, 0.01), 0.01, maxDistance * 0.02);
   }
 
   if (!hit) {
