@@ -1,4 +1,5 @@
 #include "editor/EditorLayer.hpp"
+#include "scene/PrimitiveMeshes.hpp"
 
 #include <imgui.h>
 #define WIN32_LEAN_AND_MEAN
@@ -487,12 +488,25 @@ void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
 
   if (ImGui::BeginTabBar("RAGE Workspace Tabs")) {
     if (ImGui::BeginTabItem("OBJECTS")) {
-      if (ImGui::Button("+ Cube", {width * 0.46F, 28.0F})) {
-        const SceneSnapshot before = scene.snapshot();
-        auto& entity = scene.createEntity("Cube", EntityKind::Mesh);
-        selectedEntity_ = entity.id;
-        recordCommand(scene, before, "Create entity with Mesh Renderer");
-        statusMessage_ = "Cube created";
+      if (ImGui::Button("+ Primitive", {width * 0.46F, 28.0F})) ImGui::OpenPopup("RAGE Primitive Catalog");
+      if (ImGui::BeginPopup("RAGE Primitive Catalog")) {
+        const auto addPrimitive = [&](PrimitiveType type) {
+          const SceneSnapshot before = scene.snapshot();
+          auto& entity = scene.createEntity(primitiveName(type), EntityKind::Mesh);
+          entity.meshRenderer->geometry = createPrimitiveGeometry(type);
+          entity.meshRenderer->assetPath = std::string("builtin://") + primitiveName(type);
+          selectedEntity_ = entity.id;
+          recordCommand(scene, before, std::string("Create ") + primitiveName(type));
+          statusMessage_ = std::string(primitiveName(type)) + " created";
+          ImGui::CloseCurrentPopup();
+        };
+        if (ImGui::MenuItem("Cube")) addPrimitive(PrimitiveType::Cube);
+        if (ImGui::MenuItem("Plane")) addPrimitive(PrimitiveType::Plane);
+        if (ImGui::MenuItem("UV Sphere")) addPrimitive(PrimitiveType::UvSphere);
+        if (ImGui::MenuItem("Cylinder")) addPrimitive(PrimitiveType::Cylinder);
+        if (ImGui::MenuItem("Cone")) addPrimitive(PrimitiveType::Cone);
+        if (ImGui::MenuItem("Torus")) addPrimitive(PrimitiveType::Torus);
+        ImGui::EndPopup();
       }
       ImGui::SameLine();
       if (ImGui::Button("+ Empty", {width * 0.46F, 28.0F})) {
