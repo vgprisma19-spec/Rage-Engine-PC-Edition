@@ -3,6 +3,7 @@
 #include <vulkan/vulkan.h>
 #include "render/Camera.hpp"
 #include "render/ShadowSettings.hpp"
+#include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
 #include <array>
 #include <cstdint>
@@ -22,7 +23,8 @@ public:
                    const glm::vec3& focusPoint, float focusRadius);
  bool drawFrame(GLFWwindow* window, bool framebufferResized, float viewportAspect,
                 const glm::vec4& viewportRect, std::span<const RenderInstance> instances,
-                float exposureEv, const render::ShadowSettings& shadowSettings);
+                float exposureEv, const render::ShadowSettings& shadowSettings,
+                const render::ScreenSpaceSettings& screenSpaceSettings);
  void waitIdle()const;void shutdown();
  [[nodiscard]]const std::string& deviceName()const{return deviceName_;}
  [[nodiscard]]const Camera& camera()const{return camera_;}
@@ -35,6 +37,14 @@ private:
   std::array<VkBuffer,kFramesInFlight> buffers{};
   std::array<VkDeviceMemory,kFramesInFlight> memories{};
   std::array<VkDescriptorSet,kFramesInFlight> descriptorSets{};
+ };
+ struct ScreenSpaceImageTarget {
+  VkImage image{VK_NULL_HANDLE}; VkDeviceMemory memory{VK_NULL_HANDLE};
+  VkImageView view{VK_NULL_HANDLE}; VkFramebuffer framebuffer{VK_NULL_HANDLE};
+ };
+ struct ScreenSpaceFrameResources {
+  VkBuffer uniformBuffer{VK_NULL_HANDLE}; VkDeviceMemory uniformMemory{VK_NULL_HANDLE};
+  VkDescriptorSet descriptorSet{VK_NULL_HANDLE};
  };
  struct TextureResource {
   VkImage image{VK_NULL_HANDLE};
@@ -64,7 +74,12 @@ private:
  bool createGeometryBuffers();bool createBuffer(VkDeviceSize,VkBufferUsageFlags,VkMemoryPropertyFlags,VkBuffer&,VkDeviceMemory&);
  bool copyBuffer(VkBuffer,VkBuffer,VkDeviceSize);bool createSwapchain(GLFWwindow*);bool createImageViews();
  bool createDepthResources();bool createHdrResources();bool createRenderPass();bool createGraphicsPipeline();bool createFramebuffers();bool createSceneFramebuffers();
- bool createToneMappingResources();bool createToneMappingPipeline();bool createSkyPipeline();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
+ bool createToneMappingResources();bool createToneMappingPipeline();bool createSkyPipeline();
+ bool createScreenSpaceResources();bool createScreenSpaceRenderPass();
+ bool createScreenSpacePipeline(const std::filesystem::path&, VkPipeline&);
+ bool updateScreenSpaceResources(std::uint32_t imageIndex,const glm::vec4& viewportRect,
+                                 const render::ScreenSpaceSettings& settings);
+ void cleanupScreenSpaceResources();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
  bool createCommandPool();bool createCommandBuffers();bool createSyncObjects();bool createImGuiDescriptorPool();
  bool initializeImGuiRenderer();void shutdownImGuiRenderer();bool initializeEditorUi(GLFWwindow*);void shutdownEditorUi();
  bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv);
@@ -80,11 +95,24 @@ private:
  std::vector<VkImage> depthImages_;std::vector<VkDeviceMemory> depthImageMemories_;std::vector<VkImageView> depthImageViews_;
  VkFormat depthFormat_{VK_FORMAT_UNDEFINED};
  std::vector<VkImage> hdrImages_;std::vector<VkDeviceMemory> hdrImageMemories_;std::vector<VkImageView> hdrImageViews_;
+ std::vector<VkImage> gbufferNormalImages_,gbufferAlbedoImages_;
+ std::vector<VkDeviceMemory> gbufferNormalMemories_,gbufferAlbedoMemories_;
+ std::vector<VkImageView> gbufferNormalViews_,gbufferAlbedoViews_;
  VkFormat hdrFormat_{VK_FORMAT_UNDEFINED};VkSampler hdrSampler_{VK_NULL_HANDLE};
  VkRenderPass sceneRenderPass_{VK_NULL_HANDLE};VkRenderPass renderPass_{VK_NULL_HANDLE};
  VkPipelineLayout pipelineLayout_{VK_NULL_HANDLE};VkPipeline graphicsPipeline_{VK_NULL_HANDLE};
  VkPipelineLayout skyPipelineLayout_{VK_NULL_HANDLE};VkPipeline skyPipeline_{VK_NULL_HANDLE};
  std::vector<VkFramebuffer> sceneFramebuffers_;std::vector<VkFramebuffer> swapchainFramebuffers_;
+ VkRenderPass screenSpaceRenderPass_{VK_NULL_HANDLE};
+ VkDescriptorSetLayout screenSpaceDescriptorSetLayout_{VK_NULL_HANDLE};
+ VkDescriptorPool screenSpaceDescriptorPool_{VK_NULL_HANDLE};
+ VkPipelineLayout screenSpacePipelineLayout_{VK_NULL_HANDLE};
+ VkPipeline ssrPipeline_{VK_NULL_HANDLE},ssgiPipeline_{VK_NULL_HANDLE};
+ VkSampler screenSpaceSampler_{VK_NULL_HANDLE},depthSampler_{VK_NULL_HANDLE};
+ VkExtent2D screenSpaceExtent_{};
+ std::vector<ScreenSpaceImageTarget> ssrTargets_,ssgiTargets_;
+ std::vector<ScreenSpaceFrameResources> screenSpaceFrames_;
+ render::ScreenSpaceSettings screenSpaceSettings_{};
  VkDescriptorSetLayout toneMapDescriptorSetLayout_{VK_NULL_HANDLE};VkDescriptorPool toneMapDescriptorPool_{VK_NULL_HANDLE};
  std::vector<VkDescriptorSet> toneMapDescriptorSets_;VkPipelineLayout toneMapPipelineLayout_{VK_NULL_HANDLE};VkPipeline toneMapPipeline_{VK_NULL_HANDLE};
  VkImage shadowImage_{VK_NULL_HANDLE};VkDeviceMemory shadowImageMemory_{VK_NULL_HANDLE};VkImageView shadowImageView_{VK_NULL_HANDLE};
