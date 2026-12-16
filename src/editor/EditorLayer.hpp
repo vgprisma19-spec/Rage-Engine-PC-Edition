@@ -46,7 +46,7 @@ private:
     std::string label;
   };
 
-  void renderToolbar(Scene&);
+  void renderToolbar(Scene&, AudioSystem&);
   void renderProjectManager(Scene&);
   void renderHierarchy(Scene&, AudioSystem&, float, float);
   void renderInspector(Scene&, float, float, float);
