@@ -9,7 +9,7 @@ layout(set = 0, binding = 0, std140) uniform ScreenSpaceData {
   vec4 cameraPosition;
   vec4 viewportUvTransform;
   vec4 screenInfo;       // full-resolution width, height, reciprocal width, reciprocal height
-  vec4 traceParameters;  // SSR max distance, depth thickness, SSGI radius in pixels, SSGI intensity
+  vec4 traceParameters;  // SSR max distance, depth thickness, SSGI radius in pixels, SSGI enabled flag (0/1)
 } ss;
 
 layout(set = 0, binding = 1) uniform sampler2D hdrScene;
