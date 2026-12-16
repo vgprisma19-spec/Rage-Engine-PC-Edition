@@ -60,6 +60,7 @@ private:
     std::unique_ptr<LuaContext> context;
     std::filesystem::file_time_type lastWriteTime{};
     bool hasTimestamp{false};
+    bool componentEnabled{true};
   };
 
   bool executeLuaCallback(Entry& entry, const char* callback,
