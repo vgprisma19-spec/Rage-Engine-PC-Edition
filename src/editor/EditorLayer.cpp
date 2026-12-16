@@ -678,7 +678,7 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       ImGui::SliderFloat("Shadow Normal Bias (texels)", &shadowSettings_.normalBias, 0.0F, 1.5F, "%.2f");
       ImGui::Checkbox("Show Cascade Colors", &shadowSettings_.debugCascadeColors);
       ImGui::TextDisabled("Cascade colors: near red, mid green/blue, far purple");
-      ImGui::TextDisabled("2048 px per cascade | 3x3 PCF | 4 cascades");
+      ImGui::TextDisabled("4096 px per cascade | weighted 5x5 PCF | 4 cascades");
       if (ImGui::Button("Reset CSM Settings")) shadowSettings_ = render::ShadowSettings{};
 
       ImGui::Separator();
