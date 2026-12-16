@@ -16,6 +16,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <limits>
 #include <vector>
 #include <optional>
@@ -393,12 +395,225 @@ bool EditorLayer::initialize() {
     return false;
   }
   setTheme();
+  loadRecentProjects();
   initialized_ = true;
   return true;
 }
 
+std::filesystem::path EditorLayer::activeScenePath() const {
+  const std::filesystem::path relative(scenePath_);
+  return projectRoot_.empty() ? relative : (projectRoot_ / relative);
+}
+
+void EditorLayer::loadRecentProjects() {
+  recentProjects_.clear();
+  const char* localAppData = std::getenv("LOCALAPPDATA");
+  if (!localAppData || *localAppData == '\\0') return;
+  const auto file = std::filesystem::path(localAppData) / "RAGE" / "recent-projects.txt";
+  std::ifstream input(file);
+  std::string line;
+  while (std::getline(input, line)) {
+    if (line.empty()) continue;
+    std::error_code ec;
+    const std::filesystem::path candidate(line);
+    if (std::filesystem::is_regular_file(candidate, ec) && !ec) {
+      if (std::find(recentProjects_.begin(), recentProjects_.end(), candidate) == recentProjects_.end())
+        recentProjects_.push_back(candidate);
+    }
+  }
+}
+
+void EditorLayer::saveRecentProjects() {
+  const char* localAppData = std::getenv("LOCALAPPDATA");
+  if (!localAppData || *localAppData == '\\0') return;
+  try {
+    const auto folder = std::filesystem::path(localAppData) / "RAGE";
+    std::filesystem::create_directories(folder);
+    std::ofstream output(folder / "recent-projects.txt", std::ios::trunc);
+    for (const auto& project : recentProjects_) output << project.string() << '\\n';
+  } catch (const std::filesystem::filesystem_error&) {
+    statusMessage_ = "Could not update the recent-project list";
+  }
+}
+
+void EditorLayer::rememberProject(const std::filesystem::path& projectFile) {
+  recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), projectFile),
+                        recentProjects_.end());
+  recentProjects_.insert(recentProjects_.begin(), projectFile);
+  if (recentProjects_.size() > 12) recentProjects_.resize(12);
+  saveRecentProjects();
+}
+
+bool EditorLayer::createProject(Scene& scene, const std::string& name,
+                                const std::filesystem::path& parent) {
+  if (name.empty() || parent.empty()) {
+    statusMessage_ = "Enter a project name and location";
+    return false;
+  }
+  try {
+    const auto root = parent / name;
+    const auto projectFile = root / (name + ".rageproject");
+    if (std::filesystem::exists(projectFile)) {
+      statusMessage_ = "A project with this name already exists at that location";
+      return false;
+    }
+    for (const auto* folder : {
+      "Assets/Scenes", "Assets/Meshes", "Assets/Materials", "Assets/Textures",
+      "Assets/Audio", "Assets/Environment", "Assets/Prefabs", "Assets/Animations",
+      "Source/Scripts", "Source/Modules", "Config", "Builds", "Cache", "Logs"
+    }) std::filesystem::create_directories(root / folder);
+
+    nlohmann::json manifest{
+      {"format","RAGE Project"},{"version",1},{"name",name},
+      {"startupScene","Assets/Scenes/Main.ragescene"},
+      {"engineVersion","0.20.0"}
+    };
+    {
+      std::ofstream output(projectFile, std::ios::binary | std::ios::trunc);
+      if (!output) throw std::runtime_error("Could not create the project manifest.");
+      output << manifest.dump(2);
+      if (!output.good()) throw std::runtime_error("Could not write the project manifest.");
+    }
+
+    SceneSnapshot empty;
+    empty.nextId = 1;
+    scene.restore(empty);
+    Entity& cube = scene.createEntity("Cube", EntityKind::Mesh);
+    cube.meshRenderer->primitiveType = PrimitiveType::Cube;
+    cube.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
+    scene.createEntity("Directional Light", EntityKind::DirectionalLight);
+    std::string sceneError;
+    if (!scene.save(root / "Assets/Scenes/Main.ragescene", &sceneError))
+      throw std::runtime_error("Could not create the startup scene: " + sceneError);
+
+    projectRoot_ = root;
+    projectFilePath_ = projectFile;
+    scenePath_ = "Assets/Scenes/Main.ragescene";
+    selectedEntity_ = cube.id;
+    selectionInitialized_ = true;
+    undoHistory_.clear(); redoHistory_.clear();
+    rememberProject(projectFile);
+    projectManagerVisible_ = false;
+    statusMessage_ = "Created project: " + name;
+    return true;
+  } catch (const std::exception& error) {
+    statusMessage_ = std::string("Project creation failed: ") + error.what();
+    return false;
+  }
+}
+
+bool EditorLayer::openProject(Scene& scene, const std::filesystem::path& projectFile) {
+  try {
+    std::ifstream input(projectFile, std::ios::binary);
+    if (!input) throw std::runtime_error("Project file could not be opened.");
+    nlohmann::json manifest;
+    input >> manifest;
+    if (!manifest.is_object() || manifest.value("format", std::string{}) != "RAGE Project" ||
+        manifest.value("version", 0) != 1)
+      throw std::runtime_error("This is not a supported RAGE project file.");
+    const auto root = projectFile.parent_path();
+    const std::filesystem::path startup = manifest.value(
+      "startupScene", std::string("Assets/Scenes/Main.ragescene"));
+    const auto fullScenePath = root / startup;
+    if (!std::filesystem::is_regular_file(fullScenePath))
+      throw std::runtime_error("The project's startup scene is missing.");
+    std::string sceneError;
+    if (!scene.load(fullScenePath, &sceneError))
+      throw std::runtime_error("Scene load failed: " + sceneError);
+
+    projectRoot_ = root;
+    projectFilePath_ = projectFile;
+    scenePath_ = startup.generic_string();
+    selectedEntity_ = scene.entities().empty() ? 0 : scene.entities().front().id;
+    selectionInitialized_ = true;
+    undoHistory_.clear(); redoHistory_.clear();
+    rememberProject(projectFile);
+    projectManagerVisible_ = false;
+    statusMessage_ = "Opened project: " + manifest.value("name", projectFile.stem().string());
+    return true;
+  } catch (const std::exception& error) {
+    statusMessage_ = std::string("Open project failed: ") + error.what();
+    return false;
+  }
+}
+
+void EditorLayer::renderProjectManager(Scene& scene) {
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos({0.0F,0.0F});
+  ImGui::SetNextWindowSize(display);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0F);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {32.0F,28.0F});
+  ImGui::Begin("RAGE Project Hub", nullptr,
+    ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+    ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextColored({0.70F,0.58F,1.0F,1.0F},"RAGE");
+  ImGui::SameLine();
+  ImGui::TextDisabled("ENGINE  /  PROJECT HUB");
+  ImGui::Separator();
+  ImGui::Dummy({0.0F,10.0F});
+  ImGui::Text("Welcome to RAGE Engine");
+  ImGui::TextDisabled("Create a project or continue working on a recent one.");
+  ImGui::Dummy({0.0F,22.0F});
+  const float columnWidth = (display.x - 100.0F) * 0.46F;
+  ImGui::BeginChild("CreateProjectCard",{columnWidth,display.y-185.0F},true);
+  ImGui::Text("NEW PROJECT");
+  ImGui::Separator();
+  ImGui::TextDisabled("PROJECT NAME");
+  ImGui::SetNextItemWidth(-1.0F);
+  ImGui::InputText("##ProjectName",newProjectName_.data(),newProjectName_.size());
+  ImGui::Dummy({0.0F,10.0F});
+  ImGui::TextDisabled("LOCATION");
+  ImGui::SetNextItemWidth(-1.0F);
+  ImGui::InputText("##ProjectLocation",newProjectLocation_.data(),newProjectLocation_.size());
+  ImGui::TextWrapped("A project folder is created with Assets, Source, Config, Builds and Cache directories.");
+  ImGui::Dummy({0.0F,12.0F});
+  if(ImGui::Button("CREATE PROJECT",{190.0F,38.0F}))
+    createProject(scene,std::string(newProjectName_.data()),std::filesystem::path(newProjectLocation_.data()));
+  ImGui::SameLine();
+  if(ImGui::Button("OPEN PROJECT FILE",{190.0F,38.0F})) {
+    wchar_t fileName[MAX_PATH]{};
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize=sizeof(dialog);
+    dialog.lpstrFile=fileName;
+    dialog.nMaxFile=MAX_PATH;
+    dialog.lpstrFilter=L"RAGE Project (*.rageproject)\\0*.rageproject\\0All Files (*.*)\\0*.*\\0";
+    dialog.nFilterIndex=1;
+    dialog.Flags=OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
+    if(GetOpenFileNameW(&dialog)) openProject(scene,std::filesystem::path(fileName));
+  }
+  ImGui::Dummy({0.0F,14.0F});
+  if(ImGui::Button("CONTINUE WITHOUT PROJECT",{260.0F,32.0F})) projectManagerVisible_=false;
+  ImGui::EndChild();
+  ImGui::SameLine();
+  ImGui::BeginChild("RecentProjectsCard",{columnWidth,display.y-185.0F},true);
+  ImGui::Text("RECENT PROJECTS");
+  ImGui::Separator();
+  if(recentProjects_.empty()) ImGui::TextDisabled("No recent projects yet.");
+  for(const auto& recent : recentProjects_) {
+    std::error_code ec;
+    if(!std::filesystem::is_regular_file(recent,ec)||ec) continue;
+    const std::string label=recent.parent_path().filename().string()+"  /  "+recent.filename().string();
+    if(ImGui::Selectable(label.c_str(),false,0,{0.0F,34.0F})) openProject(scene,recent);
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("%s",recent.string().c_str());
+  }
+  ImGui::EndChild();
+  ImGui::Dummy({0.0F,8.0F});
+  ImGui::TextDisabled("Windows x64  |  Vulkan 1.2+  |  Raster rendering tier");
+  ImGui::SameLine();
+  ImGui::TextDisabled("%s",statusMessage_.c_str());
+  ImGui::End();
+  ImGui::PopStyleVar(2);
+}
+
 void EditorLayer::render(Scene& scene, const Camera& camera) {
   if (!initialized_) return;
+  if (projectManagerVisible_) {
+    viewportRect_ = glm::vec4(0.0F);
+    viewportHovered_ = false;
+    renderProjectManager(scene);
+    ImGui::Render();
+    return;
+  }
   const ImGuiIO& io = ImGui::GetIO();
   const ImVec2 display = io.DisplaySize;
 
@@ -487,15 +702,21 @@ void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
 
   if (ImGui::BeginTabBar("RAGE Workspace Tabs")) {
     if (ImGui::BeginTabItem("OBJECTS")) {
-      if (ImGui::Button("+ Cube", {width * 0.46F, 28.0F})) {
-        const SceneSnapshot before = scene.snapshot();
-        auto& entity = scene.createEntity("Cube", EntityKind::Mesh);
-        selectedEntity_ = entity.id;
-        recordCommand(scene, before, "Create entity with Mesh Renderer");
-        statusMessage_ = "Cube created";
-      }
+      const char* primitiveNames[] = {"Cube","Plane","Sphere","Icosphere","Cylinder","Cone","Capsule","Torus","Pyramid","Disc"};
+      ImGui::SetNextItemWidth(width * 0.53F);
+      ImGui::Combo("##PrimitiveType",&selectedPrimitive_,primitiveNames,IM_ARRAYSIZE(primitiveNames));
       ImGui::SameLine();
-      if (ImGui::Button("+ Empty", {width * 0.46F, 28.0F})) {
+      if (ImGui::Button("+ Create", {width * 0.38F, 28.0F})) {
+        const SceneSnapshot before = scene.snapshot();
+        const auto primitive = static_cast<PrimitiveType>(std::clamp(selectedPrimitive_,0,9));
+        auto& entity = scene.createEntity(primitiveTypeName(primitive), EntityKind::Mesh);
+        entity.meshRenderer->primitiveType = primitive;
+        entity.meshRenderer->geometry = createPrimitiveGeometry(primitive);
+        selectedEntity_ = entity.id;
+        recordCommand(scene, before, "Create " + std::string(primitiveTypeName(primitive)));
+        statusMessage_ = std::string(primitiveTypeName(primitive)) + " created";
+      }
+      if (ImGui::Button("+ Empty", {-1.0F, 26.0F})) {
         const SceneSnapshot before = scene.snapshot();
         auto& entity = scene.createEntity("Empty", EntityKind::Empty);
         selectedEntity_ = entity.id;
@@ -1638,13 +1859,13 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
 
 void EditorLayer::saveScene(const Scene& scene) {
   std::string error;
-  if (scene.save(scenePath_, &error)) statusMessage_ = "Saved " + scenePath_;
+  if (scene.save(activeScenePath(), &error)) statusMessage_ = "Saved " + activeScenePath().string();
   else statusMessage_ = "Save failed: " + error;
 }
 
 void EditorLayer::loadScene(Scene& scene) {
   std::string error;
-  if (scene.load(scenePath_, &error)) {
+  if (scene.load(activeScenePath(), &error)) {
     selectedEntity_ = scene.entities().empty() ? 0 : scene.entities().front().id;
     selectionInitialized_ = true;
     gizmoDragging_ = false;
@@ -1652,7 +1873,7 @@ void EditorLayer::loadScene(Scene& scene) {
     gizmoStartEntityId_ = 0;
     undoHistory_.clear();
     redoHistory_.clear();
-    statusMessage_ = "Loaded " + scenePath_;
+    statusMessage_ = "Loaded " + activeScenePath().string();
   } else {
     statusMessage_ = "Load failed: " + error;
   }

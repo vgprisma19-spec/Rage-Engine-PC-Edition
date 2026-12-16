@@ -10,6 +10,7 @@
 #include <vector>
 #include <optional>
 #include <array>
+#include <filesystem>
 
 namespace rage {
 
@@ -39,6 +40,13 @@ private:
     std::string label;
   };
 
+  void renderProjectManager(Scene&);
+  bool createProject(Scene&, const std::string& name, const std::filesystem::path& parent);
+  bool openProject(Scene&, const std::filesystem::path& projectFile);
+  void loadRecentProjects();
+  void saveRecentProjects();
+  void rememberProject(const std::filesystem::path& projectFile);
+  [[nodiscard]] std::filesystem::path activeScenePath() const;
   void renderToolbar(Scene&);
   void renderHierarchy(Scene&, float, float);
   void renderInspector(Scene&, float, float, float);
@@ -50,6 +58,13 @@ private:
   void applySceneSnapshot(Scene&, const SceneSnapshot&);
 
   std::uint64_t selectedEntity_{0};
+  std::filesystem::path projectRoot_{};
+  std::filesystem::path projectFilePath_{};
+  std::vector<std::filesystem::path> recentProjects_;
+  std::array<char,128> newProjectName_{{'M','y','R','A','G','E','P','r','o','j','e','c','t','\\0'}};
+  std::array<char,512> newProjectLocation_{{'.','/','P','r','o','j','e','c','t','s','\\0'}};
+  int selectedPrimitive_{0};
+  bool projectManagerVisible_{true};
   std::string statusMessage_{"Workspace ready"};
   std::string scenePath_{"Assets/Scenes/Main.ragescene"};
   int activeAssetTab_{0};
