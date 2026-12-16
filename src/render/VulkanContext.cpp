@@ -126,7 +126,8 @@ struct alignas(16) ScreenSpaceUniformData {
   glm::vec4 cameraPosition{0.0F};
   glm::vec4 viewportUvTransform{0.0F, 0.0F, 1.0F, 1.0F};
   glm::vec4 screenInfo{1.0F, 1.0F, 1.0F, 1.0F};
-  glm::vec4 traceParameters{80.0F, 0.14F, 48.0F, 0.45F};
+  // SSR max distance, depth thickness, SSGI radius in pixels, SSGI enabled flag.
+  glm::vec4 traceParameters{80.0F, 0.14F, 48.0F, 1.0F};
 };
 static_assert(sizeof(ScreenSpaceUniformData) == 192,
               "Screen-space uniform block must match SSR/SSGI std140 layout.");
