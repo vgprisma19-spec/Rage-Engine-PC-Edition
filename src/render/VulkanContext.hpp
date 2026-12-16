@@ -46,6 +46,14 @@ private:
   VkBuffer uniformBuffer{VK_NULL_HANDLE}; VkDeviceMemory uniformMemory{VK_NULL_HANDLE};
   VkDescriptorSet descriptorSet{VK_NULL_HANDLE};
  };
+ struct DepthPyramidResources {
+  VkImage image{VK_NULL_HANDLE};
+  VkDeviceMemory memory{VK_NULL_HANDLE};
+  VkImageView fullView{VK_NULL_HANDLE};
+  std::vector<VkImageView> mipViews;
+  std::vector<VkFramebuffer> mipFramebuffers;
+  std::vector<VkDescriptorSet> buildDescriptorSets;
+ };
  struct TextureResource {
   VkImage image{VK_NULL_HANDLE};
   VkDeviceMemory memory{VK_NULL_HANDLE};
@@ -77,6 +85,9 @@ private:
  bool createToneMappingResources();bool createToneMappingPipeline();bool createSkyPipeline();
  bool createScreenSpaceResources();bool createScreenSpaceRenderPass();
  bool createScreenSpacePipeline(const std::filesystem::path&, VkPipeline&);
+ bool createDepthPyramidResources();
+ bool createDepthPyramidPipeline();
+ void cleanupDepthPyramidResources();
  bool updateScreenSpaceResources(std::uint32_t imageIndex,const glm::vec4& viewportRect,
                                  const render::ScreenSpaceSettings& settings);
  void cleanupScreenSpaceResources();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
@@ -112,6 +123,13 @@ private:
  VkExtent2D screenSpaceExtent_{};
  std::vector<ScreenSpaceImageTarget> ssrTargets_,ssgiTargets_;
  std::vector<ScreenSpaceFrameResources> screenSpaceFrames_;
+ VkDescriptorSetLayout depthPyramidDescriptorSetLayout_{VK_NULL_HANDLE};
+ VkDescriptorPool depthPyramidDescriptorPool_{VK_NULL_HANDLE};
+ VkPipelineLayout depthPyramidPipelineLayout_{VK_NULL_HANDLE};
+ VkPipeline depthPyramidPipeline_{VK_NULL_HANDLE};
+ VkSampler depthPyramidSampler_{VK_NULL_HANDLE};
+ std::uint32_t depthPyramidMipLevels_{0};
+ std::vector<DepthPyramidResources> depthPyramids_;
  render::ScreenSpaceSettings screenSpaceSettings_{};
  VkDescriptorSetLayout toneMapDescriptorSetLayout_{VK_NULL_HANDLE};VkDescriptorPool toneMapDescriptorPool_{VK_NULL_HANDLE};
  std::vector<VkDescriptorSet> toneMapDescriptorSets_;VkPipelineLayout toneMapPipelineLayout_{VK_NULL_HANDLE};VkPipeline toneMapPipeline_{VK_NULL_HANDLE};
