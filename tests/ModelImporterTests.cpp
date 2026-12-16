@@ -1,0 +1,143 @@
+#include "scene/Scene.hpp"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+void require(bool condition, const char* message) {
+  if (!condition) throw std::runtime_error(message);
+}
+
+std::string encodeBase64(const std::vector<std::uint8_t>& input) {
+  static constexpr char alphabet[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string output;
+  output.reserve(((input.size()+2U)/3U)*4U);
+  for (std::size_t i=0;i<input.size();i+=3U) {
+    const std::uint32_t a=input[i];
+    const std::uint32_t b=i+1U<input.size()?input[i+1U]:0U;
+    const std::uint32_t c=i+2U<input.size()?input[i+2U]:0U;
+    const std::uint32_t value=(a<<16U)|(b<<8U)|c;
+    output.push_back(alphabet[(value>>18U)&63U]);
+    output.push_back(alphabet[(value>>12U)&63U]);
+    output.push_back(i+1U<input.size()?alphabet[(value>>6U)&63U]:'=');
+    output.push_back(i+2U<input.size()?alphabet[value&63U]:'=');
+  }
+  return output;
+}
+
+void appendFloat(std::vector<std::uint8_t>& bytes, float value) {
+  std::array<std::uint8_t,sizeof(float)> raw{};
+  std::memcpy(raw.data(),&value,sizeof(float));
+  bytes.insert(bytes.end(),raw.begin(),raw.end());
+}
+
+void appendU16(std::vector<std::uint8_t>& bytes, std::uint16_t value) {
+  bytes.push_back(static_cast<std::uint8_t>(value&0xffU));
+  bytes.push_back(static_cast<std::uint8_t>((value>>8U)&0xffU));
+}
+
+std::size_t meshCount(const rage::Scene& scene) {
+  std::size_t count=0;
+  for(const auto& entity:scene.entities()) if(entity.meshRenderer) ++count;
+  return count;
+}
+}
+
+int main() {
+  namespace fs=std::filesystem;
+  const auto suffix=std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path root=fs::temp_directory_path()/("RAGE_ModelImportTests_"+std::to_string(suffix));
+  try {
+    fs::create_directories(root);
+
+    const fs::path objPath=root/"triangle.obj";
+    {
+      std::ofstream obj(objPath);
+      obj << "mtllib triangle.mtl\n"
+             "v 0 0 0\n"
+             "v 1 0 0\n"
+             "v 0 1 0\n"
+             "vt 0 0\nvt 1 0\nvt 0 1\n"
+             "vn 0 0 1\n"
+             "usemtl Default\n"
+             "f 1/1/1 2/2/1 3/3/1\n";
+      std::ofstream mtl(root/"triangle.mtl");
+      mtl << "newmtl Default\nKd 0.8 0.6 0.4\n";
+    }
+    rage::Scene objScene;
+    std::string error;
+    require(objScene.importModel(objPath,&error),error.c_str());
+    require(meshCount(objScene)==1U,"OBJ importer should create one mesh entity.");
+    const auto objScenePath=root/"obj.ragescene";
+    require(objScene.save(objScenePath,&error),error.c_str());
+    rage::Scene objReloaded;
+    require(objReloaded.load(objScenePath,&error),error.c_str());
+    require(meshCount(objReloaded)==1U,"OBJ geometry must reload from the source asset.");
+    require(objReloaded.renderInstances().size()>=1U,"OBJ reload must produce a render instance.");
+
+    std::vector<std::uint8_t> gltfBinary;
+    for(float value: {0.0F,0.0F,0.0F, 1.0F,0.0F,0.0F, 0.0F,1.0F,0.0F})
+      appendFloat(gltfBinary,value);
+    for(std::uint16_t value: {0U,1U,2U}) appendU16(gltfBinary,value);
+    const fs::path gltfPath=root/"triangle.gltf";
+    {
+      std::ofstream gltf(gltfPath);
+      gltf << "{\n"
+        << "\"asset\":{\"version\":\"2.0\",\"generator\":\"RAGE tests\"},\n"
+        << "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,"
+        << encodeBase64(gltfBinary) << "\",\"byteLength\":42}],\n"
+        << "\"bufferViews\":["
+           "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36,\"target\":34962},"
+           "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6,\"target\":34963}],\n"
+        << "\"accessors\":["
+           "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+           "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],\n"
+        << "\"meshes\":[{\"name\":\"TriangleMesh\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"mode\":4}]}],\n"
+        << "\"nodes\":[{\"name\":\"TriangleNode\",\"mesh\":0}],\n"
+        << "\"scenes\":[{\"nodes\":[0]}],\"scene\":0\n}";
+    }
+    rage::Scene gltfScene;
+    require(gltfScene.importModel(gltfPath,&error),error.c_str());
+    require(meshCount(gltfScene)==1U,"glTF importer should create one mesh entity.");
+    const auto gltfScenePath=root/"gltf.ragescene";
+    require(gltfScene.save(gltfScenePath,&error),error.c_str());
+    rage::Scene gltfReloaded;
+    require(gltfReloaded.load(gltfScenePath,&error),error.c_str());
+    require(meshCount(gltfReloaded)==1U,"glTF geometry must reload from the source asset.");
+
+    const fs::path vrmlPath=root/"triangle.wrl";
+    {
+      std::ofstream vrml(vrmlPath);
+      vrml << "#VRML V2.0 utf8\n"
+              "Shape { geometry IndexedFaceSet { "
+              "coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] } "
+              "coordIndex [ 0, 1, 2, -1 ] } }\n";
+    }
+    rage::Scene vrmlScene;
+    require(vrmlScene.importModel(vrmlPath,&error),error.c_str());
+    require(meshCount(vrmlScene)==1U,"VRML97 IndexedFaceSet importer should create one mesh entity.");
+    const auto vrmlScenePath=root/"vrml.ragescene";
+    require(vrmlScene.save(vrmlScenePath,&error),error.c_str());
+    rage::Scene vrmlReloaded;
+    require(vrmlReloaded.load(vrmlScenePath,&error),error.c_str());
+    require(meshCount(vrmlReloaded)==1U,"VRML geometry must reload from the source asset.");
+
+    fs::remove_all(root);
+    std::cout << "Model importer tests passed: OBJ, glTF 2.0, VRML97 and scene reload.\n";
+    return 0;
+  } catch(const std::exception& exception) {
+    std::error_code ignored;
+    fs::remove_all(root,ignored);
+    std::cerr << "Model importer test failed: " << exception.what() << '\n';
+    return 1;
+  }
+}
