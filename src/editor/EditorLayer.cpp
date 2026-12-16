@@ -673,7 +673,7 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       const auto preserveCustomShadowResolution = [this]() {
         if (shadowSettings_.qualityPreset != render::ShadowQualityPreset::Custom) {
           shadowSettings_.customResolution = render::shadowResolutionForQuality(shadowSettings_);
-          preserveCustomShadowResolution();
+          shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
         }
       };
       ImGui::TextDisabled("DIRECTIONAL CSM | FOUR STABLE CASCADES");
@@ -689,7 +689,7 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       if (ImGui::Combo("Shadow Filter", &shadowFilter, shadowFilterNames,
                        IM_ARRAYSIZE(shadowFilterNames))) {
         shadowSettings_.filter = static_cast<render::ShadowFilter>(shadowFilter);
-        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+        preserveCustomShadowResolution();
       }
       ImGui::SliderFloat("Shadow Distance", &shadowSettings_.maxDistance, 50.0F, 1000.0F, "%.0f m");
       ImGui::SliderFloat("Split Lambda", &shadowSettings_.splitLambda, 0.0F, 1.0F, "%.2f");
@@ -699,7 +699,7 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       int pcfRadius = static_cast<int>(shadowSettings_.pcfRadius);
       if (ImGui::SliderInt("PCF Radius", &pcfRadius, 0, 3)) {
         shadowSettings_.pcfRadius = static_cast<std::uint32_t>(pcfRadius);
-        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+        preserveCustomShadowResolution();
       }
       ImGui::BeginDisabled(shadowSettings_.filter != render::ShadowFilter::PCSS);
       if (ImGui::SliderFloat("PCSS Light Size (texels)", &shadowSettings_.pcssLightSize,
@@ -707,12 +707,12 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       int blockerSamples = static_cast<int>(shadowSettings_.pcssBlockerSamples);
       if (ImGui::SliderInt("PCSS Blocker Samples", &blockerSamples, 4, 32)) {
         shadowSettings_.pcssBlockerSamples = static_cast<std::uint32_t>(blockerSamples);
-        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+        preserveCustomShadowResolution();
       }
       int filterSamples = static_cast<int>(shadowSettings_.pcssFilterSamples);
       if (ImGui::SliderInt("PCSS Filter Samples", &filterSamples, 4, 32)) {
         shadowSettings_.pcssFilterSamples = static_cast<std::uint32_t>(filterSamples);
-        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+        preserveCustomShadowResolution();
       }
       ImGui::EndDisabled();
       ImGui::Checkbox("Show Cascade Colors", &shadowSettings_.debugCascadeColors);
