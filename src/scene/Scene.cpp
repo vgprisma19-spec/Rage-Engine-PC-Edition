@@ -366,6 +366,7 @@ bool importVrml97IntoScene(Scene& scene, const std::filesystem::path& path,
       Entity& meshEntity = scene.createEntity(
         "VRML Mesh " + std::to_string(meshNumber++), EntityKind::Mesh);
       meshEntity.meshRenderer->assetPath = std::filesystem::absolute(path).lexically_normal().string();
+      meshEntity.meshRenderer->assetMeshIndex = meshNumber - 1U;
       meshEntity.meshRenderer->geometry = std::move(geometry);
       if (!scene.setParent(meshEntity.id, rootId, false))
         throw std::runtime_error("Could not attach VRML mesh to scene root.");
