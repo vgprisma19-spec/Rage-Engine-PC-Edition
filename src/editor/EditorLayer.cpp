@@ -670,15 +670,50 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       if (ImGui::Button("Reset Exposure")) exposureEv_ = 0.0F;
 
       ImGui::Separator();
-      ImGui::TextDisabled("DIRECTIONAL CSM | FOUR CASCADES");
+      ImGui::TextDisabled("DIRECTIONAL CSM | FOUR STABLE CASCADES");
+      const char* shadowQualityNames[] = {"Low (1024)", "Medium (2048)", "High (4096)", "Ultra (4096 + PCSS)", "Custom"};
+      int shadowQuality = static_cast<int>(shadowSettings_.qualityPreset);
+      if (ImGui::Combo("Shadow Quality", &shadowQuality, shadowQualityNames,
+                       IM_ARRAYSIZE(shadowQualityNames))) {
+        render::applyShadowQualityPreset(
+          shadowSettings_, static_cast<render::ShadowQualityPreset>(shadowQuality));
+      }
+      const char* shadowFilterNames[] = {"Hard", "Poisson PCF", "PCSS (soft area shadows)"};
+      int shadowFilter = static_cast<int>(shadowSettings_.filter);
+      if (ImGui::Combo("Shadow Filter", &shadowFilter, shadowFilterNames,
+                       IM_ARRAYSIZE(shadowFilterNames))) {
+        shadowSettings_.filter = static_cast<render::ShadowFilter>(shadowFilter);
+        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+      }
       ImGui::SliderFloat("Shadow Distance", &shadowSettings_.maxDistance, 50.0F, 1000.0F, "%.0f m");
       ImGui::SliderFloat("Split Lambda", &shadowSettings_.splitLambda, 0.0F, 1.0F, "%.2f");
       ImGui::SliderFloat("Cascade Blend", &shadowSettings_.cascadeBlend, 0.0F, 0.25F, "%.2f");
       ImGui::SliderFloat("Shadow Depth Bias", &shadowSettings_.depthBias, 0.00005F, 0.003F, "%.5f");
       ImGui::SliderFloat("Shadow Normal Bias (texels)", &shadowSettings_.normalBias, 0.0F, 1.5F, "%.2f");
+      int pcfRadius = static_cast<int>(shadowSettings_.pcfRadius);
+      if (ImGui::SliderInt("PCF Radius", &pcfRadius, 0, 3)) {
+        shadowSettings_.pcfRadius = static_cast<std::uint32_t>(pcfRadius);
+        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+      }
+      ImGui::BeginDisabled(shadowSettings_.filter != render::ShadowFilter::PCSS);
+      ImGui::SliderFloat("PCSS Light Size (texels)", &shadowSettings_.pcssLightSize,
+                         0.5F, 16.0F, "%.1f");
+      int blockerSamples = static_cast<int>(shadowSettings_.pcssBlockerSamples);
+      if (ImGui::SliderInt("PCSS Blocker Samples", &blockerSamples, 4, 32)) {
+        shadowSettings_.pcssBlockerSamples = static_cast<std::uint32_t>(blockerSamples);
+        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+      }
+      int filterSamples = static_cast<int>(shadowSettings_.pcssFilterSamples);
+      if (ImGui::SliderInt("PCSS Filter Samples", &filterSamples, 4, 32)) {
+        shadowSettings_.pcssFilterSamples = static_cast<std::uint32_t>(filterSamples);
+        shadowSettings_.qualityPreset = render::ShadowQualityPreset::Custom;
+      }
+      ImGui::EndDisabled();
       ImGui::Checkbox("Show Cascade Colors", &shadowSettings_.debugCascadeColors);
-      ImGui::TextDisabled("Cascade colors: near red, mid green/blue, far purple");
-      ImGui::TextDisabled("4096 px per cascade | weighted 5x5 PCF | 4 cascades");
+      ImGui::TextDisabled("Active map: %u x %u per cascade | 4 cascades",
+                          render::shadowResolutionForQuality(shadowSettings_),
+                          render::shadowResolutionForQuality(shadowSettings_));
+      ImGui::TextDisabled("CSM uses stable texel snapping and per-cascade caster depth fitting.");
       if (ImGui::Button("Reset CSM Settings")) shadowSettings_ = render::ShadowSettings{};
 
       ImGui::Separator();
