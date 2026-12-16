@@ -105,7 +105,7 @@ This roadmap orders the requested systems by technical dependency. It is a devel
 - Automatic exposure, temporal exposure adaptation and broader color management; manual EV exposure and ACES are implemented.
 - Directional, point and spot lights.
 - Configurable shadow-map resolution, filtered point/spot-light shadows, shadow atlases and contact shadows; the four-cascade directional baseline uses a fixed 2048² layer and 3×3 PCF.
-- Reflection pipeline: start with robust screen-space/planar options and add hardware ray tracing only as an optional feature tier.
+- RAGE PC 0.19 now has rasterized half-resolution SSR with environment-specular fallback and a separate one-bounce SSGI pass. Remaining: hierarchical-Z ray traversal, temporal reprojection/denoising, bilateral upsampling, local/planar probes and optional ray-traced quality tiers.
 - Temporal anti-aliasing and selected post-processing with quality settings.
 
 ## Milestone 1.2 — Atmosphere, clouds and weather
@@ -127,11 +127,21 @@ This roadmap orders the requested systems by technical dependency. It is a devel
 - Existing HDR environment import remains supported and can replace the generated default atmosphere environment.
 - PBR indirect diffuse visibility now uses a coloured multi-bounce AO approximation; rough specular environment reflections use a view/roughness-aware specular-occlusion term.
 
-### Still remaining after 0.18
-- This atmosphere is a CPU-generated, single-scattering environment approximation. A GPU transmittance/multi-scattering LUT pipeline, real-time sun/weather parameter controls, aerial perspective on scene geometry, analytic night/moon lighting and volumetric fog/cloud integration are not complete.
-- Current indirect lighting remains IBL-based. The multi-bounce AO term is an approximation, not a full dynamic GI solver; no SSGI, voxel GI, path tracing or hardware ray-traced GI is implemented.
-- Reflections currently come from the HDR environment cubemap and its GGX prefilter. Screen-space reflections, planar/local probes, parallax correction and optional ray-traced reflections remain future work.
-- The new atmosphere has CPU/unit-test coverage and Vulkan shader/build integration, but visual quality and performance still require a physical GPU run across multiple hardware tiers.
+### Implemented in RAGE PC 0.19 — screen-space reflections and global illumination
+- The opaque Vulkan pass now writes three color attachments: HDR radiance, world-space normal/roughness and albedo/metallic; the depth attachment is stored in a sampled read-only layout.
+- Allocates per-swapchain half-resolution SSR and SSGI render targets, frame UBOs, descriptors, samplers, framebuffers and independent graphics pipelines.
+- SSR reconstructs world positions from depth and inverse view-projection, traces reflected screen-space rays, performs binary intersection refinement and stores a signed lighting delta with edge/distance/roughness confidence. The compositor uses this delta to replace the prefiltered environment-specular estimate where screen-space data is valid.
+- SSGI uses deterministic Vogel-disk sampling, world-position reconstruction, normal-facing weights, distance falloff and sparse depth-based segment visibility checks for a one-bounce diffuse estimate.
+- The Render Graph runs both screen-space passes after opaque geometry and before ACES. Editor controls independently enable and tune the effects.
+- All passes use ordinary Vulkan rasterization, sampled depth and fragment shaders. No hardware ray tracing feature, acceleration structure or RT-capable GPU is required.
+
+### Remaining after 0.19
+- Screen-space effects only represent opaque surfaces visible in the current camera frame. SSR must fall back to environment IBL for off-screen, occluded or invalid hits.
+- SSR currently uses bounded linear stepping and binary refinement; hierarchical-Z/depth-pyramid traversal is not yet implemented.
+- Temporal history, camera-motion reprojection, disocclusion rejection, temporal denoising and bilateral upsampling are not implemented.
+- SSGI is a low-resolution single-bounce screen-space estimate, not full scene-wide GI. Voxel GI, probe-based GI, path tracing and optional ray-traced GI remain future tiers.
+- No physical-GPU image-quality or frame-time measurements have been recorded for this milestone. The Windows CI build checks compilation and unit tests, not visual correctness.
+
 
 ## Milestone 1.3 — Runtime and production tools
 
