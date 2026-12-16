@@ -1,4 +1,5 @@
 #include "scene/Scene.hpp"
+#include "scene/PrimitiveMeshes.hpp"
 
 #include <nlohmann/json.hpp>
 #include <assimp/Importer.hpp>
@@ -1227,21 +1228,35 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
       }
 
       if (entity.meshRenderer && !entity.meshRenderer->assetPath.empty()) {
-        const std::filesystem::path assetPath = std::filesystem::u8path(entity.meshRenderer->assetPath);
-        const std::string cacheKey = std::filesystem::absolute(assetPath).lexically_normal().string() +
-          "#" + std::to_string(entity.meshRenderer->assetMeshIndex);
-        const auto cached = geometryCache.find(cacheKey);
-        if (cached != geometryCache.end()) {
-          entity.meshRenderer->geometry = cached->second;
+        const std::string& sourceAsset = entity.meshRenderer->assetPath;
+        if (sourceAsset.rfind("builtin://", 0) == 0) {
+          const std::string primitive = sourceAsset.substr(std::string("builtin://").size());
+          std::optional<PrimitiveType> primitiveType;
+          if (primitive == "Cube") primitiveType = PrimitiveType::Cube;
+          else if (primitive == "Plane") primitiveType = PrimitiveType::Plane;
+          else if (primitive == "UV Sphere") primitiveType = PrimitiveType::UvSphere;
+          else if (primitive == "Cylinder") primitiveType = PrimitiveType::Cylinder;
+          else if (primitive == "Cone") primitiveType = PrimitiveType::Cone;
+          else if (primitive == "Torus") primitiveType = PrimitiveType::Torus;
+          if (!primitiveType) throw std::runtime_error("Unknown RAGE built-in mesh: " + primitive);
+          entity.meshRenderer->geometry = createPrimitiveGeometry(*primitiveType);
         } else {
-          std::string extension = assetPath.extension().string();
-          std::transform(extension.begin(), extension.end(), extension.begin(),
-            [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-          auto geometry = (extension == ".wrl" || extension == ".vrml" || extension == ".x3dv")
-            ? loadVrml97MeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex)
-            : loadAssimpMeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex);
-          geometryCache.emplace(cacheKey, geometry);
-          entity.meshRenderer->geometry = std::move(geometry);
+          const std::filesystem::path assetPath = std::filesystem::u8path(sourceAsset);
+          const std::string cacheKey = std::filesystem::absolute(assetPath).lexically_normal().string() +
+            "#" + std::to_string(entity.meshRenderer->assetMeshIndex);
+          const auto cached = geometryCache.find(cacheKey);
+          if (cached != geometryCache.end()) {
+            entity.meshRenderer->geometry = cached->second;
+          } else {
+            std::string extension = assetPath.extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+              [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            auto geometry = (extension == ".wrl" || extension == ".vrml" || extension == ".x3dv")
+              ? loadVrml97MeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex)
+              : loadAssimpMeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex);
+            geometryCache.emplace(cacheKey, geometry);
+            entity.meshRenderer->geometry = std::move(geometry);
+          }
         }
       }
 
