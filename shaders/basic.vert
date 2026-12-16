@@ -18,6 +18,7 @@ layout(set=0,binding=0,std140) uniform DrawData {
   vec4 lightDirectionIntensity; vec4 lightColor; vec4 cameraPosition; vec4 cameraForward;
   mat4 lightViewProjection[4]; vec4 shadowCascadeSplits; vec4 shadowCascadeTexelWorldSize;
   vec4 shadowSettings; vec4 surfaceParams;
+  vec4 shadowFilterSettings; vec4 shadowQualitySettings;
 } drawData;
 layout(push_constant) uniform TransformBlock { mat4 modelViewProjection; } transformData;
 void main() {
