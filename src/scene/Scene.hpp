@@ -138,6 +138,7 @@ public:
   void restore(const SceneSnapshot& snapshot);
 
   bool importObj(const std::filesystem::path& path, std::string* error = nullptr);
+  bool importModel(const std::filesystem::path& path, std::string* error = nullptr);
   bool save(const std::filesystem::path& path, std::string* error = nullptr) const;
   bool load(const std::filesystem::path& path, std::string* error = nullptr);
 
