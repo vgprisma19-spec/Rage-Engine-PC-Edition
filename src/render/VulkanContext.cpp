@@ -3404,17 +3404,18 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
     {"Directional Shadow Map"},
     [this, commandBuffer, &visibleInstances, &scenePassActive, &viewport, &viewportScissor,
      viewProjection, vertexOffset, imageIndex]() {
-      VkClearValue sceneClear[4]{};
+      VkClearValue sceneClear[5]{};
       sceneClear[0].color = {{0.025F, 0.035F, 0.060F, 1.0F}};
       sceneClear[1].color = {{0.0F, 0.0F, 0.0F, 0.0F}};
       sceneClear[2].color = {{0.0F, 0.0F, 0.0F, 0.0F}};
-      sceneClear[3].depthStencil = {1.0F, 0};
+      sceneClear[3].color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+       sceneClear[4].depthStencil = {1.0F, 0};
       VkRenderPassBeginInfo sceneInfo{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
       sceneInfo.renderPass = sceneRenderPass_;
       sceneInfo.framebuffer = sceneFramebuffers_[imageIndex];
       sceneInfo.renderArea.offset = {0, 0};
       sceneInfo.renderArea.extent = swapchainExtent_;
-      sceneInfo.clearValueCount = 4;
+      sceneInfo.clearValueCount = 5;
       sceneInfo.pClearValues = sceneClear;
       vkCmdBeginRenderPass(commandBuffer, &sceneInfo, VK_SUBPASS_CONTENTS_INLINE);
       scenePassActive = true;
