@@ -82,7 +82,7 @@ add_library(rage_core
  src/editor/EditorLayer.cpp src/platform/Window.cpp src/platform/InputSystem.cpp
  src/resources/ResourceManager.cpp
  src/render/Camera.cpp src/render/RenderGraph.cpp src/render/EnvironmentMap.cpp src/render/PhysicalAtmosphere.cpp src/render/VulkanContext.cpp
- src/scene/Scene.cpp src/physics/PhysicsWorld.cpp src/animation/Animation.cpp
+ src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp src/physics/PhysicsWorld.cpp src/animation/Animation.cpp
  src/ai/NavGraph.cpp src/scripting/ScriptSystem.cpp src/audio/AudioSystem.cpp
  src/network/UdpSocket.cpp src/localization/Localization.cpp src/debug/Profiler.cpp
  src/assets/AssetCooker.cpp src/ui/UiSystem.cpp src/debug/CrashReporter.cpp)
