@@ -39,15 +39,25 @@ float sampleCascadeShadow(vec4 p,vec3 n,vec3 l,float layer){
   vec3 q=p.xyz/p.w;
   vec2 uv=q.xy*0.5+0.5;
   if(q.z<=0.0||q.z>=1.0||uv.x<=0.0||uv.x>=1.0||uv.y<=0.0||uv.y>=1.0)return 0.0;
-  float depthBias=drawData.shadowSettings.y*(2.0-max(dot(n,l),0.0));
+  // Receiver-plane bias is deliberately slope-aware: it suppresses acne without
+  // forcing a large constant offset that would detach nearby contact shadows.
+  float ndotl=max(dot(n,l),0.0);
+  float depthBias=drawData.shadowSettings.y*(1.0+2.0*(1.0-ndotl));
   vec2 texel=1.0/vec2(textureSize(directionalShadowMap,0).xy);
+  // 5x5 PCF is evaluated against the high-resolution cascade. The wider filter
+  // reduces stair-stepping while preserving the cascade's stable texel snapping.
   float shadow=0.0;
-  for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y){
-    vec3 st=vec3(uv+vec2(x,y)*texel,layer);
-    float storedDepth=texture(directionalShadowMap,st).r;
-    shadow+=q.z-depthBias>storedDepth?1.0:0.0;
+  const float weights[5]=float[5](1.0,2.0,3.0,2.0,1.0);
+  float totalWeight=0.0;
+  for(int x=-2;x<=2;++x)for(int y=-2;y<=2;++y){
+    vec2 offset=vec2(x,y)*texel;
+    vec2 sampleUv=clamp(uv+offset,texel*0.5,vec2(1.0)-texel*0.5);
+    float storedDepth=texture(directionalShadowMap,vec3(sampleUv,layer)).r;
+    float weight=weights[x+2]*weights[y+2];
+    shadow+=(q.z-depthBias>storedDepth?1.0:0.0)*weight;
+    totalWeight+=weight;
   }
-  return shadow/9.0;
+  return shadow/max(totalWeight,1.0);
 }
 float sampleShadowForCascade(int cascade,vec3 n,vec3 l){
   float texelWorldSize=drawData.shadowCascadeTexelWorldSize[cascade];
