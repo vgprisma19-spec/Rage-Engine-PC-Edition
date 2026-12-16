@@ -105,7 +105,7 @@ This roadmap orders the requested systems by technical dependency. It is a devel
 - Automatic exposure, temporal exposure adaptation and broader color management; manual EV exposure and ACES are implemented.
 - Directional, point and spot lights.
 - Configurable shadow-map resolution, filtered point/spot-light shadows, shadow atlases and contact shadows; the four-cascade directional baseline uses a fixed 2048² layer and 3×3 PCF.
-- RAGE PC 0.19 now has rasterized half-resolution SSR with environment-specular fallback and a separate one-bounce SSGI pass. Remaining: hierarchical-Z ray traversal, temporal reprojection/denoising, bilateral upsampling, local/planar probes and optional ray-traced quality tiers.
+- RAGE PC 0.19 has half-resolution Vulkan SSR/SSGI passes, min/max Hi-Z traversal, SSR binary hit refinement and environment-specular fallback, SSGI camera reprojection with depth/normal rejection, and depth/normal bilateral upsampling. Remaining: dedicated motion-vector-aware history for animated objects, temporal SSR filtering, local/planar probes, voxel/probe GI and optional ray-traced quality tiers.
 - Temporal anti-aliasing and selected post-processing with quality settings.
 
 ## Milestone 1.2 — Atmosphere, clouds and weather
@@ -130,17 +130,18 @@ This roadmap orders the requested systems by technical dependency. It is a devel
 ### Implemented in RAGE PC 0.19 — screen-space reflections and global illumination
 - The opaque Vulkan pass now writes three color attachments: HDR radiance, world-space normal/roughness and albedo/metallic; the depth attachment is stored in a sampled read-only layout.
 - Allocates per-swapchain half-resolution SSR and SSGI render targets, frame UBOs, descriptors, samplers, framebuffers and independent graphics pipelines.
-- SSR reconstructs world positions from depth and inverse view-projection, traces reflected screen-space rays, performs binary intersection refinement and stores a signed lighting delta with edge/distance/roughness confidence. The compositor uses this delta to replace the prefiltered environment-specular estimate where screen-space data is valid.
-- SSGI uses deterministic Vogel-disk sampling, world-position reconstruction, normal-facing weights, distance falloff and sparse depth-based segment visibility checks for a one-bounce diffuse estimate.
-- The Render Graph runs both screen-space passes after opaque geometry and before ACES. Editor controls independently enable and tune the effects.
+- SSR reconstructs world positions from depth and inverse view-projection, traverses a per-swapchain min/max Hi-Z pyramid, refines full-resolution candidate intersections and stores a signed lighting delta with edge/distance/roughness confidence. The compositor replaces the prefiltered environment-specular estimate only where the screen-space hit is reliable.
+- SSGI uses deterministic Vogel-disk sampling, world-position reconstruction, normal-facing and distance weights, approximate segment-visibility checks and a one-bounce diffuse estimate.
+- SSGI history is reprojected through the previous camera view-projection and accepted only when previous depth and world normals agree; history weight is exposed in the Inspector.
+- Both half-resolution effects are reconstructed with a full-resolution depth/normal bilateral upsample. The Render Graph runs the Hi-Z build, SSR, SSGI and composition after opaque geometry and before ACES.
+- Editor controls independently enable/tune SSR and SSGI, including max distance, thickness, radius, strength and SSGI history weight.
 - All passes use ordinary Vulkan rasterization, sampled depth and fragment shaders. No hardware ray tracing feature, acceleration structure or RT-capable GPU is required.
 
 ### Remaining after 0.19
-- Screen-space effects only represent opaque surfaces visible in the current camera frame. SSR must fall back to environment IBL for off-screen, occluded or invalid hits.
-- SSR currently uses bounded linear stepping and binary refinement; hierarchical-Z/depth-pyramid traversal is not yet implemented.
-- Temporal history, camera-motion reprojection, disocclusion rejection, temporal denoising and bilateral upsampling are not implemented.
-- SSGI is a low-resolution single-bounce screen-space estimate, not full scene-wide GI. Voxel GI, probe-based GI, path tracing and optional ray-traced GI remain future tiers.
-- No physical-GPU image-quality or frame-time measurements have been recorded for this milestone. The Windows CI build checks compilation and unit tests, not visual correctness.
+- Screen-space effects only represent opaque surfaces visible in the current camera frame. SSR falls back to environment IBL for off-screen, occluded or invalid hits; SSGI cannot gather hidden/off-screen emitters.
+- SSR has no temporal reflection-history filter yet. SSGI uses camera reprojection with depth/normal rejection, but there is no dedicated object motion-vector buffer, so fast-moving geometry can still produce ghosting or history rejection.
+- SSGI is a half-resolution single-bounce screen-space estimate, not full scene-wide GI. Voxel GI, probe/DDGI, multi-bounce transport and optional ray-traced GI remain future tiers.
+- No physical-GPU image-quality or frame-time measurements have been recorded for this milestone. Windows CI compilation and unit tests do not replace visual validation on actual GPUs.
 
 
 ## Milestone 1.3 — Runtime and production tools
