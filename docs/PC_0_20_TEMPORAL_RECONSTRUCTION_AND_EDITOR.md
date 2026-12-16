@@ -56,8 +56,8 @@ The 4096² + weighted 5x5 PCF change in this branch is an initial quality improv
 
 ## Scene authoring and primitive catalog
 
-The current hierarchy's quick-create buttons expose Cube and Empty only. A complete primitive catalog should provide independently generated meshes and correct normals/tangents/UVs for:
-- Cube, plane, UV sphere, icosphere, cylinder, cone, capsule, torus and quad.
+The hierarchy now exposes a built-in catalog with independently generated triangle meshes for Cube, Plane, UV Sphere, Cylinder, Cone and Torus. The geometry carries per-face/surface normals, UV coordinates and bounds; the catalog is covered by automated geometry sanity tests. The remaining catalog expansion is:
+- Icosphere, capsule and quad, plus light/camera/audio-listener creation from the same catalog.
 - Camera, directional/point/spot lights, empty/group and audio listener.
 - Per-primitive collision defaults that can be edited in the inspector.
 - Undo/redo, duplicate, rename, delete, transform reset and drag/drop parenting.
