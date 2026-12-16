@@ -74,8 +74,16 @@ int main() {
     if(scripts.loadLua(entityId,sandboxPath,scene,&error))
       throw std::runtime_error("Restricted Lua environment exposed os.execute.");
 
+    const fs::path memoryPath=folder/"memory.lua";
+    {
+      std::ofstream script(memoryPath);
+      script << "local huge = string.rep('x', 20 * 1024 * 1024)\\n";
+    }
+    if(scripts.loadLua(entityId,memoryPath,scene,&error))
+      throw std::runtime_error("Lua per-script memory budget was not enforced.");
+
     fs::remove_all(folder);
-    std::cout << "Lua 5.4 runtime tests passed: lifecycle, entity API, enable/disable and restricted libraries.\n";
+    std::cout << "Lua 5.4 runtime tests passed: lifecycle, entity API, enable/disable, restricted libraries and memory budget.\n";
     return 0;
   } catch(const std::exception& exception) {
     std::error_code ignored;
