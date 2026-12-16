@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(RAGEEngine VERSION 0.16.0 LANGUAGES CXX)
+project(RAGEEngine VERSION 0.18.0 LANGUAGES CXX)
 include(CTest)
 option(RAGE_BUILD_EDITOR "Build the RAGE desktop editor" ON)
 option(RAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -38,6 +38,8 @@ set(RAGE_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/basic.frag.spv")
 set(RAGE_TONEMAP_VERTEX_SPV "${RAGE_SHADER_OUTPUT_DIR}/tonemap.vert.spv")
 set(RAGE_TONEMAP_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/tonemap.frag.spv")
 set(RAGE_SHADOW_VERTEX_SPV "${RAGE_SHADER_OUTPUT_DIR}/shadow.vert.spv")
+set(RAGE_SKY_VERTEX_SPV "${RAGE_SHADER_OUTPUT_DIR}/sky.vert.spv")
+set(RAGE_SKY_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/sky.frag.spv")
 add_custom_command(OUTPUT "${RAGE_VERTEX_SPV}"
  COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic.vert" -o "${RAGE_VERTEX_SPV}"
  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic.vert" VERBATIM)
@@ -53,13 +55,20 @@ add_custom_command(OUTPUT "${RAGE_TONEMAP_FRAGMENT_SPV}"
 add_custom_command(OUTPUT "${RAGE_SHADOW_VERTEX_SPV}"
  COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert "${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert" -o "${RAGE_SHADOW_VERTEX_SPV}"
  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/shadow.vert" VERBATIM)
+add_custom_command(OUTPUT "${RAGE_SKY_VERTEX_SPV}"
+ COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.vert" -o "${RAGE_SKY_VERTEX_SPV}"
+ DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.vert" VERBATIM)
+add_custom_command(OUTPUT "${RAGE_SKY_FRAGMENT_SPV}"
+ COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag" -o "${RAGE_SKY_FRAGMENT_SPV}"
+ DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag" VERBATIM)
 add_custom_target(rage_shaders ALL DEPENDS "${RAGE_VERTEX_SPV}" "${RAGE_FRAGMENT_SPV}"
- "${RAGE_TONEMAP_VERTEX_SPV}" "${RAGE_TONEMAP_FRAGMENT_SPV}" "${RAGE_SHADOW_VERTEX_SPV}")
+ "${RAGE_TONEMAP_VERTEX_SPV}" "${RAGE_TONEMAP_FRAGMENT_SPV}" "${RAGE_SHADOW_VERTEX_SPV}"
+ "${RAGE_SKY_VERTEX_SPV}" "${RAGE_SKY_FRAGMENT_SPV}")
 add_library(rage_core
  src/core/Engine.cpp src/core/Time.cpp src/core/JobSystem.cpp src/core/InputReplay.cpp
  src/editor/EditorLayer.cpp src/platform/Window.cpp src/platform/InputSystem.cpp
  src/resources/ResourceManager.cpp
- src/render/Camera.cpp src/render/RenderGraph.cpp src/render/EnvironmentMap.cpp src/render/VulkanContext.cpp
+ src/render/Camera.cpp src/render/RenderGraph.cpp src/render/EnvironmentMap.cpp src/render/PhysicalAtmosphere.cpp src/render/VulkanContext.cpp
  src/scene/Scene.cpp src/physics/PhysicsWorld.cpp src/animation/Animation.cpp
  src/ai/NavGraph.cpp src/scripting/ScriptSystem.cpp src/audio/AudioSystem.cpp
  src/network/UdpSocket.cpp src/localization/Localization.cpp src/debug/Profiler.cpp
@@ -89,7 +98,9 @@ if(RAGE_BUILD_EDITOR)
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/basic.frag.spv"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_TONEMAP_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/tonemap.vert.spv"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_TONEMAP_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/tonemap.frag.spv"
-  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SHADOW_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/shadow.vert.spv" VERBATIM)
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SHADOW_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/shadow.vert.spv"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.vert.spv"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.frag.spv" VERBATIM)
 endif()
 
 if(BUILD_TESTING)
@@ -116,6 +127,14 @@ if(BUILD_TESTING)
   target_compile_options(rage_ibl_tests PRIVATE /W4 /permissive-)
  endif()
  add_test(NAME rage_environment_ibl COMMAND rage_ibl_tests)
+
+ add_executable(rage_atmosphere_tests tests/PhysicalAtmosphereTests.cpp src/render/PhysicalAtmosphere.cpp)
+ target_include_directories(rage_atmosphere_tests PRIVATE src)
+ target_link_libraries(rage_atmosphere_tests PRIVATE glm::glm)
+ if(MSVC)
+  target_compile_options(rage_atmosphere_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_physical_atmosphere COMMAND rage_atmosphere_tests)
 
  add_executable(rage_camera_tests tests/CameraTests.cpp src/render/Camera.cpp)
  target_include_directories(rage_camera_tests PRIVATE src)
