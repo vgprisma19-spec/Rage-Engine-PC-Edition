@@ -1,5 +1,6 @@
 #include "scene/PrimitiveMeshes.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
@@ -11,10 +12,10 @@ void addTriangle(MeshGeometry& g, glm::vec3 a, glm::vec3 b, glm::vec3 c,
   glm::vec3 n=glm::normalize(glm::cross(b-a,c-a));
   if(!std::isfinite(n.x)) n={0,1,0};
   const auto base=static_cast<std::uint32_t>(g.vertices.size());
-  for(const auto& p : {a,b,c}) {
-    const glm::vec2 uv=(&p==&a)?ua:((&p==&b)?ub:uc);
-    g.vertices.push_back({p,{0.78F,0.80F,0.86F},n,uv,{1,0,0,1}});
-  }
+  const std::array<glm::vec3,3> positions{a,b,c};
+  const std::array<glm::vec2,3> uvs{ua,ub,uc};
+  for(std::size_t i=0;i<positions.size();++i)
+    g.vertices.push_back({positions[i],{0.78F,0.80F,0.86F},n,uvs[i],{1,0,0,1}});
   g.indices.insert(g.indices.end(),{base,base+1U,base+2U});
 }
 void addQuad(MeshGeometry& g,glm::vec3 a,glm::vec3 b,glm::vec3 c,glm::vec3 d) {
