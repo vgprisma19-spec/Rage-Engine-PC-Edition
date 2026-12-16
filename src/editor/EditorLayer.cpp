@@ -2552,7 +2552,14 @@ void EditorLayer::loadUiCanvas() {
 void EditorLayer::renderUiDesigner() {
   ImGui::SetNextWindowSize({1120.0F, 720.0F}, ImGuiCond_FirstUseEver);
   ImGui::Begin("RAGE UI Designer", &uiDesignerVisible_, ImGuiWindowFlags_NoCollapse);
-  ImGui::TextDisabled("CANVAS  |  1920 x 1080 DESIGN SPACE");
+  glm::vec2 referenceResolution = uiCanvas_.referenceResolution();
+  ImGui::TextDisabled("CANVAS");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(160.0F);
+  if (ImGui::DragFloat2("##CanvasResolution", &referenceResolution.x, 1.0F,
+                        320.0F, 8192.0F, "%.0f x")) {
+    uiCanvas_.setReferenceResolution(referenceResolution);
+  }
   ImGui::SameLine();
   ImGui::Checkbox("Snap to Grid", &uiGridSnap_);
   ImGui::SameLine();
@@ -2648,8 +2655,9 @@ void EditorLayer::renderUiDesigner() {
     ImVec2 canvasSize = ImGui::GetContentRegionAvail();
     canvasSize.x = std::max(canvasSize.x, 320.0F);
     canvasSize.y = std::max(canvasSize.y, 220.0F);
-    const float scale = std::min(canvasSize.x / 1920.0F, canvasSize.y / 1080.0F);
-    const ImVec2 logicalCanvas{1920.0F * scale, 1080.0F * scale};
+    const glm::vec2 designResolution = uiCanvas_.referenceResolution();
+    const float scale = std::min(canvasSize.x / designResolution.x, canvasSize.y / designResolution.y);
+    const ImVec2 logicalCanvas{designResolution.x * scale, designResolution.y * scale};
     const ImVec2 canvasEnd{canvasOrigin.x + logicalCanvas.x, canvasOrigin.y + logicalCanvas.y};
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(canvasOrigin, canvasEnd, IM_COL32(18, 21, 30, 255), 5.0F);
