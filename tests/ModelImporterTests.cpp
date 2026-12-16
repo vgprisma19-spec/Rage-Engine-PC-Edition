@@ -1,4 +1,5 @@
 #include "scene/Scene.hpp"
+#include "scene/PrimitiveMeshes.hpp"
 
 #include <array>
 #include <chrono>
@@ -65,6 +66,20 @@ int main() {
   const fs::path root=fs::temp_directory_path()/("RAGE_ModelImportTests_"+std::to_string(suffix));
   try {
     fs::create_directories(root);
+
+    // Built-in engine assets are saved by reference and reconstructed by RAGE.
+    rage::Scene builtinScene;
+    auto& builtinCube=builtinScene.createEntity("Cube",rage::EntityKind::Mesh);
+    builtinCube.meshRenderer->assetPath="builtin://Cube";
+    builtinCube.meshRenderer->geometry=rage::createPrimitiveGeometry(rage::PrimitiveType::Cube);
+    const fs::path builtinScenePath=root/"builtin.ragescene";
+    std::string builtinError;
+    require(builtinScene.save(builtinScenePath,&builtinError),builtinError.c_str());
+    rage::Scene builtinReloaded;
+    require(builtinReloaded.load(builtinScenePath,&builtinError),builtinError.c_str());
+    require(meshCount(builtinReloaded)==1U &&
+            builtinReloaded.renderInstances().front().mesh != nullptr,
+            "Built-in engine primitives must survive scene save and reopen.");
 
     const fs::path objPath=root/"triangle.obj";
     {
