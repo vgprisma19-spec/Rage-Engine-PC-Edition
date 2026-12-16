@@ -666,6 +666,30 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
       ImGui::TextDisabled("Cascade colors: near red, mid green/blue, far purple");
       ImGui::TextDisabled("2048 px per cascade | 3x3 PCF | 4 cascades");
       if (ImGui::Button("Reset CSM Settings")) shadowSettings_ = render::ShadowSettings{};
+
+      ImGui::Separator();
+      ImGui::TextDisabled("SCREEN-SPACE REFLECTIONS");
+      ImGui::Checkbox("Enable SSR", &screenSpaceSettings_.reflectionsEnabled);
+      ImGui::BeginDisabled(!screenSpaceSettings_.reflectionsEnabled);
+      ImGui::SliderFloat("SSR Max Distance", &screenSpaceSettings_.reflectionMaxDistance,
+                         2.0F, 200.0F, "%.0f m");
+      ImGui::SliderFloat("SSR Thickness", &screenSpaceSettings_.reflectionThickness,
+                         0.01F, 1.0F, "%.2f m");
+      ImGui::SliderFloat("SSR Strength", &screenSpaceSettings_.reflectionStrength,
+                         0.0F, 2.0F, "%.2f");
+      ImGui::EndDisabled();
+
+      ImGui::Separator();
+      ImGui::TextDisabled("SCREEN-SPACE GLOBAL ILLUMINATION");
+      ImGui::Checkbox("Enable SSGI", &screenSpaceSettings_.indirectLightingEnabled);
+      ImGui::BeginDisabled(!screenSpaceSettings_.indirectLightingEnabled);
+      ImGui::SliderFloat("SSGI Radius", &screenSpaceSettings_.indirectRadiusPixels,
+                         8.0F, 128.0F, "%.0f px");
+      ImGui::SliderFloat("SSGI Strength", &screenSpaceSettings_.indirectStrength,
+                         0.0F, 2.0F, "%.2f");
+      ImGui::EndDisabled();
+      ImGui::TextWrapped("SSR replaces the environment-specular estimate where a valid screen hit exists. SSGI adds a low-resolution, depth/normal-aware one-bounce diffuse estimate. Both use raster depth buffers and work without hardware ray tracing.");
+      if (ImGui::Button("Reset Screen-Space Settings")) screenSpaceSettings_ = render::ScreenSpaceSettings{};
     }
   };
 
