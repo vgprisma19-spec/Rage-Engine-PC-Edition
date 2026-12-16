@@ -81,7 +81,8 @@ void Engine::run(){
     }
     entity->rigidBody->velocity=body->velocity;
    }
-   scripts_.update(dt);
+   scripts_.synchronize(scene_);
+   scripts_.update(dt,scene_);
   }
   }
   graphics_.beginEditorFrame();
@@ -134,7 +135,7 @@ void Engine::run(){
    }
   }
   graphics_.updateCamera(window_.nativeHandle(),dt,editor_.viewportInputAllowed(),focusPoint,focusRadius);
-  editor_.render(scene_,graphics_.camera(),audio_);
+  editor_.render(scene_,graphics_.camera(),audio_,scripts_);
   const auto instances=scene_.renderInstances();
   if(!graphics_.drawFrame(window_.nativeHandle(),window_.consumeFramebufferResized(),
                           editor_.viewportAspect(),editor_.viewportRect(),instances,
