@@ -44,13 +44,13 @@ struct VolumetricCloudSettings {
   value.ambientMultiplier = std::clamp(finiteOr(value.ambientMultiplier, 1.0F), 0.0F, 3.0F);
   switch (value.quality) {
     case CloudQuality::Low:
-      value.viewSteps = 18U; value.lightSteps = 2U; break;
+      value.viewSteps = 12U; value.lightSteps = 1U; break;
     case CloudQuality::Medium:
-      value.viewSteps = 28U; value.lightSteps = 3U; break;
+      value.viewSteps = 20U; value.lightSteps = 2U; break;
     case CloudQuality::High:
-      value.viewSteps = 40U; value.lightSteps = 4U; break;
+      value.viewSteps = 32U; value.lightSteps = 3U; break;
     case CloudQuality::Ultra:
-      value.viewSteps = 56U; value.lightSteps = 6U; break;
+      value.viewSteps = 48U; value.lightSteps = 4U; break;
   }
   return value;
 }
