@@ -145,6 +145,7 @@ void Engine::run(){
  graphics_.waitIdle();
 }
 void Engine::shutdown(){
+  editor_.saveCurrentProject(scene_);
   graphics_.shutdown();
   crashReporter_.uninstall();
   audio_.stop();
