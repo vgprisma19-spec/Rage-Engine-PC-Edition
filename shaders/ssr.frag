@@ -26,7 +26,9 @@ const int BINARY_REFINEMENT_STEPS = 5;
 vec3 reconstructWorldPosition(vec2 sceneUv, float depth) {
   vec2 ndc = sceneUv * 2.0 - 1.0;
   vec4 world = ss.inverseViewProjection * vec4(ndc, depth, 1.0);
-  return world.xyz / max(abs(world.w), 1.0e-6) * sign(world.w);
+  float safeW = abs(world.w) < 1.0e-6
+    ? (world.w < 0.0 ? -1.0e-6 : 1.0e-6) : world.w;
+  return world.xyz / safeW;
 }
 
 bool insideViewport(vec2 sceneUv) {
@@ -141,6 +143,7 @@ void main() {
             }
           }
         }
+        currentT = highT;
         hitUv = refinedUv;
         hitPosition = refinedPosition;
         hit = true;
@@ -160,7 +163,10 @@ void main() {
   vec3 baseColor = max(material.rgb, vec3(0.0));
   float nDotV = max(dot(normal, viewDirection), 0.001);
   vec3 f0 = mix(vec3(0.04), baseColor, metallic);
-  vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - nDotV, 5.0);
+  // Keep the fallback Fresnel term identical to the PBR IBL shader so the
+  // signed SSR delta cancels the same environment-specular estimate.
+  vec3 fresnel = f0 + (max(vec3(1.0 - roughness), f0) - f0) *
+                 pow(clamp(1.0 - nDotV, 0.0, 1.0), 5.0);
   vec2 brdf = texture(brdfIntegrationLut, vec2(nDotV, roughness)).rg;
   float maxMip = float(max(textureQueryLevels(prefilteredEnvironment) - 1, 0));
   vec3 environmentFallback = textureLod(
