@@ -11,6 +11,7 @@
 #include "render/EnvironmentMap.hpp"
 #include "render/PhysicalAtmosphere.hpp"
 #include "render/ScreenSpaceSettings.hpp"
+#include "render/CloudSettings.hpp"
 
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>
@@ -102,9 +103,12 @@ struct TransformPushConstants {
 struct alignas(16) SkyPushConstants {
   glm::mat4 inverseViewProjection{1.0F};
   glm::vec4 cameraPosition{0.0F};
+  glm::vec4 cloudSettings{1.0F, 0.56F, 0.82F, 34.0F};
+  glm::vec4 cloudMotion{42.0F, 1.3F, 0.68F, 1.0F};
+  glm::vec4 cloudLighting{40.0F, 4.0F, 0.42F, 0.0F};
 };
-static_assert(sizeof(SkyPushConstants) == 80,
-              "Sky push constants must match the fullscreen atmosphere shader.");
+static_assert(sizeof(SkyPushConstants) == 128,
+              "Sky push constants must fit the Vulkan 128-byte minimum and match the cloud shader.");
 static_assert(sizeof(TransformPushConstants) == 64,
               "Transform push constants must fit Vulkan's guaranteed 128-byte limit.");
 
@@ -3294,7 +3298,9 @@ bool VulkanContext::createSyncObjects() {
 
 bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint32_t imageIndex,
                                          float viewportAspect, const glm::vec4& viewportRect,
-                                         std::span<const RenderInstance> instances, float exposureEv) {
+                                         std::span<const RenderInstance> instances, float exposureEv,
+                                         const render::VolumetricCloudSettings& cloudSettings,
+                                         float elapsedSeconds) {
   VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   if (!checkVk(vkBeginCommandBuffer(commandBuffer, &beginInfo), "vkBeginCommandBuffer")) return false;
 
@@ -3453,6 +3459,20 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
       SkyPushConstants skyData;
       skyData.inverseViewProjection = glm::inverse(viewProjection);
       skyData.cameraPosition = glm::vec4(camera_.position(), 1.0F);
+      const auto clouds = render::sanitizeCloudSettings(cloudSettings);
+      skyData.cloudSettings = {
+        clouds.enabled ? 1.0F : 0.0F, clouds.coverage, clouds.density, clouds.baseAltitude
+      };
+      skyData.cloudMotion = {
+        clouds.thickness,
+        clouds.windDirection.x * clouds.windSpeed,
+        clouds.windDirection.y * clouds.windSpeed,
+        clouds.detailScale
+      };
+      skyData.cloudLighting = {
+        static_cast<float>(clouds.viewSteps), static_cast<float>(clouds.lightSteps),
+        clouds.silverLining, std::max(elapsedSeconds, 0.0F)
+      };
       vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
       vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               skyPipelineLayout_, 0, 1, &skySet, 0, nullptr);
@@ -3737,10 +3757,13 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
                               float viewportAspect, const glm::vec4& viewportRect,
                               std::span<const RenderInstance> instances, float exposureEv,
                               const render::ShadowSettings& shadowSettings,
-                              const render::ScreenSpaceSettings& screenSpaceSettings) {
+                              const render::ScreenSpaceSettings& screenSpaceSettings,
+                              const render::VolumetricCloudSettings& cloudSettings,
+                              float elapsedSeconds) {
   if (!initialized_) return false;
   shadowSettings_ = render::sanitizeShadowSettings(shadowSettings);
   screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings);
+  const auto safeCloudSettings = render::sanitizeCloudSettings(cloudSettings);
 
   const std::uint32_t requestedShadowResolution =
     render::shadowResolutionForQuality(shadowSettings_);
