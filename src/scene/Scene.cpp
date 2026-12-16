@@ -1237,7 +1237,7 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
           std::string extension = assetPath.extension().string();
           std::transform(extension.begin(), extension.end(), extension.begin(),
             [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-          auto geometry = (extension == ".wrl" || extension == ".vrml")
+          auto geometry = (extension == ".wrl" || extension == ".vrml" || extension == ".x3dv")
             ? loadVrml97MeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex)
             : loadAssimpMeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex);
           geometryCache.emplace(cacheKey, geometry);
