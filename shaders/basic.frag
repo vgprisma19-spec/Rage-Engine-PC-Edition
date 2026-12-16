@@ -112,6 +112,16 @@ vec3 shadePbr(vec3 base,vec3 n,vec3 v,vec3 l,vec3 radiance,float metallic,float 
   return (baseLayer+vec3(clearcoat*cs))*radiance*nl*visibility;
 }
 vec3 shadeToon(vec3 base,vec3 n,vec3 l,vec3 lc){float ndl=max(dot(n,l),0.0);float band=ndl<0.28?0.34:(ndl<0.66?0.68:1.0);return base*lc*band+base*0.08;}
+vec3 multiBounceDiffuseVisibility(vec3 albedo,float ao){
+  vec3 a=2.0404*albedo-0.3324;
+  vec3 b=-4.7951*albedo+0.6417;
+  vec3 c=2.7552*albedo+0.6903;
+  return max(vec3(ao),((ao*a+b)*ao+c)*ao);
+}
+float specularOcclusion(float nDotV,float ao,float roughness){
+  float exponent=exp2(-16.0*roughness-1.0);
+  return clamp(pow(max(nDotV+ao,0.0),exponent)-1.0+ao,0.0,1.0);
+}
 vec3 shadeImageBasedLighting(vec3 base,vec3 n,vec3 v,float metallic,float roughness,float ao,
                              float clearcoat,float clearcoatRoughness){
   float nDotV=max(dot(n,v),0.001);
@@ -133,10 +143,17 @@ vec3 shadeImageBasedLighting(vec3 base,vec3 n,vec3 v,float metallic,float roughn
     vec3 coatSpecular=coatPrefiltered*(vec3(coatF)*coatBrdf.x+vec3(coatBrdf.y));
     specular=mix(specular,coatSpecular,clearcoat);
   }
+  // Diffuse multi-bounce visibility approximates light lost and re-emitted by
+  // coloured cavities instead of crushing all indirect light with scalar AO.
   vec3 diffuse=diffuseWeight*base*diffuseIrradiance/PI;
+  diffuse*=multiBounceDiffuseVisibility(base,ao);
+
+  // Preserve broad specular environment energy in open views while suppressing
+  // reflections inside deeply occluded, rough creases.
   vec3 sharpEnvironment=texture(environmentMap,reflectionDirection).rgb;
   specular=mix(specular,sharpEnvironment*fresnel,1.0-smoothstep(0.0,0.08,roughness));
-  return (diffuse+specular)*ao;
+  specular*=specularOcclusion(nDotV,ao,roughness);
+  return diffuse+specular;
 }
 void main(){
   vec4 baseSample=texture(baseColorMap,texCoord);
