@@ -56,9 +56,9 @@ Lua 5.4 is compiled as a static runtime and is attached to entities through a se
 - `on_update(dt)`
 - `on_destroy()`
 
-The initial RAGE Lua API includes `rage.log`, `rage.delta_time()`, and entity name/position/rotation/scale get/set/translate operations. The editor can create a starter `.lua` file, assign an existing script into the project, open it in the built-in text editor, save, reload, enable/disable and show runtime errors. Files are watched for timestamp changes and reloaded on change.
+The initial RAGE Lua API includes `rage.log`, `rage.delta_time()`, `rage.math.clamp()`, scene lookup by name/ID, and entity name/position/rotation/scale/visibility get/set/translate operations. Entities with a Rigidbody component also expose velocity get/set and impulse application. The editor can create a starter `.lua` file, assign an existing script into the project, open it in the built-in text editor, save, reload, enable/disable and show runtime errors. Files are watched for timestamp changes and reloaded on change.
 
-The runtime removes Lua's `io`, `os`, `package`, `debug`, `coroutine`, `dofile`, `loadfile`, `load`, `require` and garbage-collector control globals. Callbacks are instruction-budgeted and each VM is memory-budgeted to 16 MiB. This is a constrained embedded scripting environment, not a formally security-audited sandbox. Physics, input, audio, raycasts, scene queries and a general event bus are not yet exposed as script APIs.
+The runtime removes Lua's `io`, `os`, `package`, `debug`, `coroutine`, `dofile`, `loadfile`, `load`, `require` and garbage-collector control globals. Callbacks are instruction-budgeted and each VM is memory-budgeted to 16 MiB. This is a constrained embedded scripting environment, not a formally security-audited sandbox. Rigidbody velocity and impulse plus basic scene lookup are exposed. Input, audio, raycasts, collision callbacks and a general event bus are not yet exposed as script APIs.
 
 ## Automated tests
 
