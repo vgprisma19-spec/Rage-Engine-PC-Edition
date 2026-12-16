@@ -1,0 +1,105 @@
+# RAGE PC 0.20 — Temporal Reconstruction, Scene Authoring and Lighting
+
+Status: implementation branch in progress. This document separates verified work from planned systems; a feature is not considered complete merely because its settings panel or data type exists.
+
+## Implemented in this branch
+
+### First shadow-quality pass
+- Directional CSM atlas resolution increased from 2048² to 4096² per cascade.
+- Stable cascade texel snapping remains enabled.
+- Receiver filtering changed from uniform 3x3 PCF to weighted 5x5 PCF.
+- The receiver bias remains slope-aware and uses the geometric receiver normal.
+- This reduces shadow stair-stepping and blockiness, but is not a claim that all shadow artifacts are eliminated.
+
+### Existing systems retained
+- Four cascaded directional shadow maps and cascade blending.
+- Exposure/ACES controls.
+- Hi-Z traversal, SSR and SSGI screen-space passes.
+- Raster-only rendering path; no hardware ray tracing is required.
+
+## Remaining 0.20 graphics work
+
+### 1. Object motion vectors
+- Add a dedicated RG16F motion-vector render target to the opaque G-buffer.
+- Store previous model transform per entity, not only previous camera view-projection.
+- Compute velocity from current and previous clip-space positions, with jitter compensation.
+- Reset velocity/history on spawn, deletion, teleport, scene reload, resize and camera cut.
+- Add a debug view for vector magnitude and invalid/disoccluded pixels.
+
+### 2. Temporal SSGI
+- Reproject history using per-pixel motion vectors.
+- Validate history using depth, world normal, material/object identity and disocclusion.
+- Clamp history in a neighborhood color box and reduce accumulation for high velocity.
+- Keep a camera-only fallback when a surface has no valid object motion.
+
+### 3. Temporal SSR
+- Add separate reflection history targets and ping-pong resources.
+- Reproject with motion vectors; validate hit distance, depth, normal, roughness and confidence.
+- Filter only valid reflection radiance and retain environment IBL for misses/off-screen samples.
+- Add controls for history weight, rejection and debug visualization.
+
+### 4. Shadow system — full redesign target
+The current 4-cascade implementation remains the compatibility baseline. The complete redesign should be introduced behind a selectable shadow backend and only replace the baseline after validation:
+- Stable practical/logarithmic cascade splits and camera-frustum fitting.
+- Per-cascade light-space bounds fitted to actual caster/receiver ranges.
+- Texel snapping with conservative caster margins.
+- Receiver-plane depth bias and normal offset expressed in texel/world units.
+- Rotated Poisson or optimized PCF kernels, with configurable quality tiers.
+- Optional contact-hardening PCSS for soft directional shadows, with blocker search and bounded sample counts.
+- Cascade overlap blending and cascade visualization.
+- Explicit shadow quality presets (Low/Medium/High/Ultra) that control resolution, filtering and distance.
+- Optional VSM/EVSM only after precision, light-bleeding and memory trade-offs are measured.
+- Keep a raster depth-map path for GPUs without ray tracing.
+- Validate acne, peter-panning, shimmering, cascade seams, thin geometry and large outdoor scenes.
+
+The 4096² + weighted 5x5 PCF change in this branch is an initial quality improvement, not the full redesign above. It increases shadow-map memory and sampling cost; benchmark before making it the default on low-memory GPUs.
+
+## Scene authoring and primitive catalog
+
+The current hierarchy's quick-create buttons expose Cube and Empty only. A complete primitive catalog should provide independently generated meshes and correct normals/tangents/UVs for:
+- Cube, plane, UV sphere, icosphere, cylinder, cone, capsule, torus and quad.
+- Camera, directional/point/spot lights, empty/group and audio listener.
+- Per-primitive collision defaults that can be edited in the inspector.
+- Undo/redo, duplicate, rename, delete, transform reset and drag/drop parenting.
+- Primitive generation should use shared immutable mesh resources where possible rather than duplicate GPU buffers per instance.
+
+Imported OBJ remains supported; model import should eventually add glTF 2.0 (GLB) with materials, skeletons and animation.
+
+## Project manager and workspace
+
+The PC editor currently enters directly into the scene workspace. Add a project launcher before the editor:
+- Create project from a template, choose name and directory.
+- Open existing project by selecting its project manifest.
+- Recent projects list with last-opened timestamp and missing-path detection.
+- Rename/remove from recent list without deleting project files.
+- Project settings: renderer, asset paths, build target, window, input, physics and audio.
+- Project manifest versioning and migration; relative paths; safe autosave and recovery.
+- A project browser should not assume the mobile interface source is available. Match its project-management workflow where known, but use a native desktop layout until the exact mobile reference is supplied.
+
+## Engine systems and editor panels
+
+The codebase has foundational modules, but the editor currently labels several panels as planned. Each panel must connect to real data and runtime services before being marked complete.
+
+- **Scripts:** language/runtime decision, script asset creation, attach/detach, exposed properties, compile diagnostics, lifecycle callbacks, hot reload and sandboxed execution.
+- **UI:** canvas, anchors/layout, text/image/button controls, event routing, scaling and runtime preview.
+- **Effects:** post-process stack, bloom, color grading, depth of field, motion blur, volumetrics and per-effect enable/quality controls.
+- **Audio:** asset browser, source/listener components, spatialization, buses, mixer, attenuation curves, playback preview and device settings.
+- **Physics:** rigid bodies, static/kinematic bodies, colliders, layers/masks, materials, constraints and fixed-step simulation.
+- **Animation:** skeletal clips, animator state machine, blend trees, root motion, events and animation preview.
+- **AI:** navigation data, agents, perception and behavior graph/state machine.
+- **Networking:** transport abstraction, sessions, replication, serialization and authority model.
+- **Tools:** asset import settings, build profiles, profiler, logs, validation and project preferences.
+
+## Acceptance and validation gates
+
+Do not call 0.20 complete until:
+1. Windows x64 Release build and shader compilation pass.
+2. CTest covers motion-vector math, temporal rejection, project manifest migration, primitive geometry and shadow split/fitting math.
+3. Vulkan validation layers report no lifetime, descriptor, layout or synchronization errors in the new passes.
+4. Debug views show motion vectors, history confidence, SSR history and cascade index.
+5. Visual tests cover fast camera pans, animated objects, disocclusion, thin geometry, outdoor scenes and indoor scenes.
+6. GPU timing and memory are measured at 1080p and 1440p on at least one non-RT GPU and one lower-memory GPU.
+
+## Compatibility policy
+
+All core rendering features in this milestone must remain usable on conventional Vulkan raster GPUs. Hardware ray tracing may be an optional future backend, never a requirement for SSR, SSGI, CSM, temporal reconstruction or project editing.
