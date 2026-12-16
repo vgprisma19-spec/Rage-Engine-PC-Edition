@@ -2533,7 +2533,7 @@ bool VulkanContext::createToneMappingResources() {
       hdrImageViews_.size() != ssgiTargets_.size() ||
       hdrImageViews_.empty()) return false;
 
-  std::array<VkDescriptorSetLayoutBinding, 3> bindings{};
+  std::array<VkDescriptorSetLayoutBinding, 5> bindings{};
   for (std::uint32_t binding = 0; binding < static_cast<std::uint32_t>(bindings.size()); ++binding) {
     bindings[binding].binding = binding;
     bindings[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
@@ -2570,12 +2570,14 @@ bool VulkanContext::createToneMappingResources() {
       "vkAllocateDescriptorSets(tone mapping)")) return false;
 
   for (std::size_t i = 0; i < toneMapDescriptorSets_.size(); ++i) {
-    const std::array<VkDescriptorImageInfo, 3> images{{
+    const std::array<VkDescriptorImageInfo, 5> images{{
       {hdrSampler_, hdrImageViews_[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
       {screenSpaceSampler_, ssrTargets_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-      {screenSpaceSampler_, ssgiTargets_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+      {screenSpaceSampler_, ssgiTargets_[i].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+      {depthSampler_, depthImageViews_[i], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+      {depthSampler_, gbufferNormalViews_[i], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
     }};
-    std::array<VkWriteDescriptorSet, 3> writes{};
+    std::array<VkWriteDescriptorSet, 5> writes{};
     for (std::uint32_t binding = 0; binding < static_cast<std::uint32_t>(writes.size()); ++binding) {
       writes[binding].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
       writes[binding].dstSet = toneMapDescriptorSets_[i];
