@@ -1,0 +1,85 @@
+#include "scene/Scene.hpp"
+#include "scripting/ScriptSystem.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+
+int main() {
+  namespace fs=std::filesystem;
+  const auto stamp=std::chrono::steady_clock::now().time_since_epoch().count();
+  const fs::path folder=fs::temp_directory_path()/("RAGE_LuaTests_"+std::to_string(stamp));
+  try {
+    fs::create_directories(folder);
+    const fs::path scriptPath=folder/"movement.lua";
+    {
+      std::ofstream script(scriptPath);
+      script << "function on_create()\n"
+                "  local x,y,z = rage.entity.get_position()\n"
+                "  rage.entity.set_position(x + 1.0, y, z)\n"
+                "end\n"
+                "function on_update(dt)\n"
+                "  rage.entity.translate(dt, 0, 0)\n"
+                "end\n"
+                "function on_destroy()\n"
+                "  rage.entity.translate(10, 0, 0)\n"
+                "end\n";
+    }
+
+    rage::Scene scene;
+    auto& entity=scene.createEntity("Scripted Entity",rage::EntityKind::Empty);
+    const auto entityId=entity.id;
+    entity.script.emplace();
+    entity.script->assetPath=scriptPath.string();
+    entity.script->enabled=true;
+
+    rage::ScriptSystem scripts;
+    scripts.synchronize(scene);
+    const rage::ScriptStatus* status=scripts.status(entityId);
+    if(!status || !status->running || !status->enabled)
+      throw std::runtime_error(status?status->lastError:"Lua script wasn't loaded.");
+    if(std::abs(scene.findEntity(entityId)->transform.position.x-1.0F)>1.0e-4F)
+      throw std::runtime_error("Lua on_create did not update its entity.");
+
+    scripts.update(0.25F,scene);
+    if(std::abs(scene.findEntity(entityId)->transform.position.x-1.25F)>1.0e-4F)
+      throw std::runtime_error("Lua on_update did not receive delta time.");
+
+    entity.script->enabled=false;
+    scripts.synchronize(scene);
+    scripts.update(0.25F,scene);
+    if(std::abs(scene.findEntity(entityId)->transform.position.x-1.25F)>1.0e-4F)
+      throw std::runtime_error("Disabled Lua component still updated.");
+
+    entity.script->enabled=true;
+    scripts.synchronize(scene);
+    scripts.update(0.25F,scene);
+    if(std::abs(scene.findEntity(entityId)->transform.position.x-1.50F)>1.0e-4F)
+      throw std::runtime_error("Re-enabled Lua component did not resume.");
+
+    scripts.detach(entityId);
+    if(std::abs(scene.findEntity(entityId)->transform.position.x-11.50F)>1.0e-4F)
+      throw std::runtime_error("Lua on_destroy did not run.");
+
+    const fs::path sandboxPath=folder/"sandbox.lua";
+    {
+      std::ofstream script(sandboxPath);
+      script << "os.execute('echo forbidden')\n";
+    }
+    std::string error;
+    if(scripts.loadLua(entityId,sandboxPath,scene,&error))
+      throw std::runtime_error("Restricted Lua environment exposed os.execute.");
+
+    fs::remove_all(folder);
+    std::cout << "Lua 5.4 runtime tests passed: lifecycle, entity API, enable/disable and restricted libraries.\n";
+    return 0;
+  } catch(const std::exception& exception) {
+    std::error_code ignored;
+    fs::remove_all(folder,ignored);
+    std::cerr << "Lua runtime test failed: " << exception.what() << '\n';
+    return 1;
+  }
+}
