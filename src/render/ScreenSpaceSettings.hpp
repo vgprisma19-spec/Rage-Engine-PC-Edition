@@ -13,6 +13,7 @@ struct ScreenSpaceSettings {
   float indirectRadiusPixels{48.0F};
   float reflectionStrength{1.0F};
   float indirectStrength{0.45F};
+  float indirectHistoryWeight{0.88F};
 };
 
 [[nodiscard]] inline ScreenSpaceSettings sanitizeScreenSpaceSettings(
@@ -30,6 +31,8 @@ struct ScreenSpaceSettings {
     finiteOr(settings.reflectionStrength, 1.0F), 0.0F, 2.0F);
   settings.indirectStrength = std::clamp(
     finiteOr(settings.indirectStrength, 0.45F), 0.0F, 2.0F);
+  settings.indirectHistoryWeight = std::clamp(
+    finiteOr(settings.indirectHistoryWeight, 0.88F), 0.0F, 0.95F);
   return settings;
 }
 
