@@ -83,6 +83,11 @@ struct DirectionalLightComponent {
   bool castShadows{true};
 };
 
+struct ScriptComponent {
+  std::string assetPath;
+  bool enabled{true};
+};
+
 struct RigidBodyComponent {
   float mass{1.0F};
   float radius{0.5F};
@@ -103,6 +108,7 @@ struct Entity {
   std::optional<CameraComponent> camera;
   std::optional<DirectionalLightComponent> directionalLight;
   std::optional<RigidBodyComponent> rigidBody;
+  std::optional<ScriptComponent> script;
 };
 
 struct RenderInstance {
