@@ -28,7 +28,7 @@ struct PhysicalAtmosphereSettings {
   float turbidity{2.0F};
   float sunAngularRadiusRadians{0.004675F};
   glm::vec3 sunDirection{0.45F, 0.80F, 0.38F};
-  glm::vec3 solarRadiance{1800.0F, 1700.0F, 1550.0F};
+  glm::vec3 solarRadiance{45.0F, 43.0F, 38.0F};
   glm::vec3 groundAlbedo{0.16F, 0.18F, 0.13F};
 };
 
