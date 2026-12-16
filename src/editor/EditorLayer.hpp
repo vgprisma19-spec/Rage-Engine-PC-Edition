@@ -72,6 +72,8 @@ private:
   std::array<char, 128> newProjectName_{};
   std::array<char, 512> newProjectLocation_{};
   std::string projectManagerStatus_;
+  std::string audioPreviewPath_;
+  bool audioLooping_{false};
   float uiScale_{1.0F};
   float audioPreviewVolume_{0.8F};
   bool projectManagerOpen_{true};
