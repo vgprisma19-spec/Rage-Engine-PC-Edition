@@ -1,3 +1,15 @@
+## Shadow system status
+
+The current branch now contains the first complete configurable directional-shadow pass:
+
+- Four cascaded directional maps with logarithmic/uniform split blending, overlap between adjacent cascades, texel-snapped projection centers, and scene-caster-aware light-space depth fitting.
+- Per-quality map resolutions: Low 1024², Medium 2048², High 4096², and Ultra 4096². Resolution changes rebuild the Vulkan shadow image, per-cascade framebuffers and pipeline after waiting for the device, then refresh the live draw descriptors.
+- Three selectable receiver filters: single-sample hard shadows, configurable Poisson PCF, and optional PCSS with a blocker search and variable penumbra filter.
+- Editor controls for preset, filter type, CSM distance/split/blend, receiver bias, PCF radius, PCSS light size, blocker/filter sample counts, and cascade debug colors.
+- Filtered depth reads are manual comparisons against a nearest-sampled depth array, so PCSS does not rely on optional Vulkan depth-comparison sampling support.
+
+The 4096² presets allocate four depth layers. This is a high-memory option; Medium (2048²) is the safer starting point on GPUs with constrained memory. Hardware validation is still required for image allocation, visible acne/peter-panning balance, and the visual softness of PCSS across different depth formats and scenes. A source-level implementation is not being presented as a visually validated result until the Windows build and GPU tests pass.
+
 # RAGE PC 0.20 — Temporal Reconstruction, Scene Authoring and Lighting
 
 Status: implementation branch in progress. This document separates verified work from planned systems; a feature is not considered complete merely because its settings panel or data type exists.
