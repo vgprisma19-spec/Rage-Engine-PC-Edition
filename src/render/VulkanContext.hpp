@@ -131,6 +131,11 @@ private:
  std::uint32_t depthPyramidMipLevels_{0};
  std::vector<DepthPyramidResources> depthPyramids_;
  render::ScreenSpaceSettings screenSpaceSettings_{};
+ glm::mat4 previousViewProjection_{1.0F};
+ glm::vec4 previousViewportUvTransform_{0.0F, 0.0F, 1.0F, 1.0F};
+ std::uint64_t screenSpaceFrameIndex_{0};
+ std::uint32_t previousSsgiHistoryImageIndex_{0};
+ bool hasSsgiHistory_{false};
  VkDescriptorSetLayout toneMapDescriptorSetLayout_{VK_NULL_HANDLE};VkDescriptorPool toneMapDescriptorPool_{VK_NULL_HANDLE};
  std::vector<VkDescriptorSet> toneMapDescriptorSets_;VkPipelineLayout toneMapPipelineLayout_{VK_NULL_HANDLE};VkPipeline toneMapPipeline_{VK_NULL_HANDLE};
  VkImage shadowImage_{VK_NULL_HANDLE};VkDeviceMemory shadowImageMemory_{VK_NULL_HANDLE};VkImageView shadowImageView_{VK_NULL_HANDLE};
