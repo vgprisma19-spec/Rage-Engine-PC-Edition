@@ -1834,6 +1834,412 @@ bool VulkanContext::createHdrResources() {
   return checkVk(vkCreateSampler(device_, &sampler, nullptr, &hdrSampler_), "vkCreateSampler(HDR)");
 }
 
+
+bool VulkanContext::createScreenSpaceRenderPass() {
+  VkAttachmentDescription color{};
+  color.format = hdrFormat_;
+  color.samples = VK_SAMPLE_COUNT_1_BIT;
+  color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  color.finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+  VkAttachmentReference colorReference{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription subpass{};
+  subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+  subpass.colorAttachmentCount = 1;
+  subpass.pColorAttachments = &colorReference;
+
+  std::array<VkSubpassDependency, 2> dependencies{};
+  dependencies[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+  dependencies[0].dstSubpass = 0;
+  dependencies[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  dependencies[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  dependencies[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  dependencies[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  dependencies[1].srcSubpass = 0;
+  dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+  dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  dependencies[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  dependencies[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+  dependencies[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
+  VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+  info.attachmentCount = 1;
+  info.pAttachments = &color;
+  info.subpassCount = 1;
+  info.pSubpasses = &subpass;
+  info.dependencyCount = static_cast<std::uint32_t>(dependencies.size());
+  info.pDependencies = dependencies.data();
+  return checkVk(vkCreateRenderPass(device_, &info, nullptr, &screenSpaceRenderPass_),
+                 "vkCreateRenderPass(screen-space effects)");
+}
+
+bool VulkanContext::createScreenSpacePipeline(const std::filesystem::path& fragmentPath,
+                                               VkPipeline& pipeline) {
+  std::vector<std::uint32_t> vertexCode, fragmentCode;
+  const auto shaderDirectory = executableDirectory() / L"shaders";
+  if (!loadShader(shaderDirectory / L"sky.vert.spv", vertexCode) ||
+      !loadShader(fragmentPath, fragmentCode)) return false;
+
+  const VkShaderModule vertexModule = createShaderModule(device_, vertexCode);
+  const VkShaderModule fragmentModule = createShaderModule(device_, fragmentCode);
+  if (vertexModule == VK_NULL_HANDLE || fragmentModule == VK_NULL_HANDLE) {
+    if (vertexModule != VK_NULL_HANDLE) vkDestroyShaderModule(device_, vertexModule, nullptr);
+    if (fragmentModule != VK_NULL_HANDLE) vkDestroyShaderModule(device_, fragmentModule, nullptr);
+    return false;
+  }
+
+  VkPipelineShaderStageCreateInfo vertexStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+  vertexStage.module = vertexModule;
+  vertexStage.pName = "main";
+  VkPipelineShaderStageCreateInfo fragmentStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  fragmentStage.module = fragmentModule;
+  fragmentStage.pName = "main";
+  const std::array stages{vertexStage, fragmentStage};
+
+  VkPipelineVertexInputStateCreateInfo vertexInput{
+    VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  VkPipelineInputAssemblyStateCreateInfo assembly{
+    VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  VkPipelineViewportStateCreateInfo viewport{
+    VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  viewport.viewportCount = 1;
+  viewport.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo raster{
+    VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  raster.polygonMode = VK_POLYGON_MODE_FILL;
+  raster.cullMode = VK_CULL_MODE_NONE;
+  raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  raster.lineWidth = 1.0F;
+  VkPipelineMultisampleStateCreateInfo multisampling{
+    VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineDepthStencilStateCreateInfo depth{
+    VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  depth.depthTestEnable = VK_FALSE;
+  depth.depthWriteEnable = VK_FALSE;
+
+  VkPipelineColorBlendAttachmentState attachment{};
+  attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                              VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  VkPipelineColorBlendStateCreateInfo blending{
+    VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  blending.attachmentCount = 1;
+  blending.pAttachments = &attachment;
+
+  const std::array dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size());
+  dynamic.pDynamicStates = dynamicStates.data();
+
+  VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+  info.stageCount = static_cast<std::uint32_t>(stages.size());
+  info.pStages = stages.data();
+  info.pVertexInputState = &vertexInput;
+  info.pInputAssemblyState = &assembly;
+  info.pViewportState = &viewport;
+  info.pRasterizationState = &raster;
+  info.pMultisampleState = &multisampling;
+  info.pDepthStencilState = &depth;
+  info.pColorBlendState = &blending;
+  info.pDynamicState = &dynamic;
+  info.layout = screenSpacePipelineLayout_;
+  info.renderPass = screenSpaceRenderPass_;
+  info.subpass = 0;
+  const bool success = checkVk(vkCreateGraphicsPipelines(
+    device_, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline),
+    "vkCreateGraphicsPipelines(screen-space)");
+
+  vkDestroyShaderModule(device_, fragmentModule, nullptr);
+  vkDestroyShaderModule(device_, vertexModule, nullptr);
+  return success;
+}
+
+bool VulkanContext::createScreenSpaceResources() {
+  if (!createScreenSpaceRenderPass()) return false;
+
+  screenSpaceExtent_ = {
+    std::max(1U, swapchainExtent_.width / 2U),
+    std::max(1U, swapchainExtent_.height / 2U)
+  };
+
+  VkSamplerCreateInfo linearSampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  linearSampler.magFilter = VK_FILTER_LINEAR;
+  linearSampler.minFilter = VK_FILTER_LINEAR;
+  linearSampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  linearSampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  linearSampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  linearSampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  linearSampler.maxAnisotropy = 1.0F;
+  linearSampler.minLod = 0.0F;
+  linearSampler.maxLod = 0.0F;
+  if (!checkVk(vkCreateSampler(device_, &linearSampler, nullptr, &screenSpaceSampler_),
+               "vkCreateSampler(screen-space linear)")) return false;
+
+  VkSamplerCreateInfo pointSampler = linearSampler;
+  pointSampler.magFilter = VK_FILTER_NEAREST;
+  pointSampler.minFilter = VK_FILTER_NEAREST;
+  pointSampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  if (!checkVk(vkCreateSampler(device_, &pointSampler, nullptr, &depthSampler_),
+               "vkCreateSampler(screen-space depth)")) return false;
+
+  const std::size_t count = swapchainImages_.size();
+  ssrTargets_.resize(count);
+  ssgiTargets_.resize(count);
+  screenSpaceFrames_.resize(count);
+
+  const auto createTarget = [this](ScreenSpaceImageTarget& target, const char* label) -> bool {
+    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    image.imageType = VK_IMAGE_TYPE_2D;
+    image.extent = {screenSpaceExtent_.width, screenSpaceExtent_.height, 1};
+    image.mipLevels = 1;
+    image.arrayLayers = 1;
+    image.format = hdrFormat_;
+    image.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    image.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image.samples = VK_SAMPLE_COUNT_1_BIT;
+    image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (!checkVk(vkCreateImage(device_, &image, nullptr, &target.image), label)) return false;
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device_, target.image, &requirements);
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.allocationSize = requirements.size;
+    try {
+      allocation.memoryTypeIndex = findMemoryType(
+        requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    } catch (const std::exception& error) {
+      std::cerr << error.what() << '\\n';
+      return false;
+    }
+    if (!checkVk(vkAllocateMemory(device_, &allocation, nullptr, &target.memory), label) ||
+        !checkVk(vkBindImageMemory(device_, target.image, target.memory, 0), label) ||
+        !createImageView(target.image, hdrFormat_, VK_IMAGE_ASPECT_COLOR_BIT, target.view)) {
+      return false;
+    }
+
+    VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+    framebuffer.renderPass = screenSpaceRenderPass_;
+    framebuffer.attachmentCount = 1;
+    framebuffer.pAttachments = &target.view;
+    framebuffer.width = screenSpaceExtent_.width;
+    framebuffer.height = screenSpaceExtent_.height;
+    framebuffer.layers = 1;
+    return checkVk(vkCreateFramebuffer(device_, &framebuffer, nullptr, &target.framebuffer), label);
+  };
+
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!createTarget(ssrTargets_[i], "create SSR half-resolution target") ||
+        !createTarget(ssgiTargets_[i], "create SSGI half-resolution target")) return false;
+    auto& frame = screenSpaceFrames_[i];
+    if (!createBuffer(sizeof(ScreenSpaceUniformData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+        frame.uniformBuffer, frame.uniformMemory)) return false;
+  }
+
+  std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
+  bindings[0].binding = 0;
+  bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  bindings[0].descriptorCount = 1;
+  bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  for (std::uint32_t binding = 1; binding < static_cast<std::uint32_t>(bindings.size()); ++binding) {
+    bindings[binding].binding = binding;
+    bindings[binding].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    bindings[binding].descriptorCount = 1;
+    bindings[binding].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  }
+  VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  layout.bindingCount = static_cast<std::uint32_t>(bindings.size());
+  layout.pBindings = bindings.data();
+  if (!checkVk(vkCreateDescriptorSetLayout(
+      device_, &layout, nullptr, &screenSpaceDescriptorSetLayout_),
+      "vkCreateDescriptorSetLayout(screen-space)")) return false;
+
+  const std::array<VkDescriptorPoolSize, 2> poolSizes{{
+    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<std::uint32_t>(count)},
+    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 6U)}
+  }};
+  VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pool.maxSets = static_cast<std::uint32_t>(count);
+  pool.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
+  pool.pPoolSizes = poolSizes.data();
+  if (!checkVk(vkCreateDescriptorPool(
+      device_, &pool, nullptr, &screenSpaceDescriptorPool_),
+      "vkCreateDescriptorPool(screen-space)")) return false;
+
+  std::vector<VkDescriptorSetLayout> layouts(count, screenSpaceDescriptorSetLayout_);
+  std::vector<VkDescriptorSet> descriptorSets(count, VK_NULL_HANDLE);
+  VkDescriptorSetAllocateInfo allocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  allocation.descriptorPool = screenSpaceDescriptorPool_;
+  allocation.descriptorSetCount = static_cast<std::uint32_t>(count);
+  allocation.pSetLayouts = layouts.data();
+  if (!checkVk(vkAllocateDescriptorSets(
+      device_, &allocation, descriptorSets.data()),
+      "vkAllocateDescriptorSets(screen-space)")) return false;
+
+  for (std::size_t i = 0; i < count; ++i) {
+    screenSpaceFrames_[i].descriptorSet = descriptorSets[i];
+  }
+
+  VkPipelineLayoutCreateInfo pipelineLayout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  pipelineLayout.setLayoutCount = 1;
+  pipelineLayout.pSetLayouts = &screenSpaceDescriptorSetLayout_;
+  if (!checkVk(vkCreatePipelineLayout(
+      device_, &pipelineLayout, nullptr, &screenSpacePipelineLayout_),
+      "vkCreatePipelineLayout(screen-space)")) return false;
+
+  if (!createScreenSpacePipeline(executableDirectory() / L"shaders" / L"ssr.frag.spv",
+                                 ssrPipeline_) ||
+      !createScreenSpacePipeline(executableDirectory() / L"shaders" / L"ssgi.frag.spv",
+                                 ssgiPipeline_)) return false;
+
+  for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(count); ++i) {
+    // Initial descriptors are valid immediately; they are refreshed again before
+    // each frame so a newly imported HDR environment is always observed.
+    if (!updateScreenSpaceResources(i, glm::vec4(0.0F, 0.0F,
+        static_cast<float>(swapchainExtent_.width), static_cast<float>(swapchainExtent_.height)),
+        screenSpaceSettings_)) return false;
+  }
+  return true;
+}
+
+bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
+                                                const glm::vec4& viewportRect,
+                                                const render::ScreenSpaceSettings& settings) {
+  if (imageIndex >= screenSpaceFrames_.size() ||
+      imageIndex >= hdrImageViews_.size() || imageIndex >= depthImageViews_.size() ||
+      imageIndex >= gbufferNormalViews_.size() || imageIndex >= gbufferAlbedoViews_.size()) return false;
+
+  const auto safeSettings = render::sanitizeScreenSpaceSettings(settings);
+  const float width = static_cast<float>(swapchainExtent_.width);
+  const float height = static_cast<float>(swapchainExtent_.height);
+  const float aspect = width / std::max(height, 1.0F);
+  const glm::mat4 viewProjection = camera_.viewProjection(aspect);
+  ScreenSpaceUniformData data;
+  data.inverseViewProjection = glm::inverse(viewProjection);
+  data.viewProjection = viewProjection;
+  data.cameraPosition = glm::vec4(camera_.position(), 1.0F);
+  data.viewportUvTransform = {
+    std::clamp(viewportRect.x / std::max(width, 1.0F), 0.0F, 1.0F),
+    std::clamp(viewportRect.y / std::max(height, 1.0F), 0.0F, 1.0F),
+    std::clamp(viewportRect.z / std::max(width, 1.0F), 0.0F, 1.0F),
+    std::clamp(viewportRect.w / std::max(height, 1.0F), 0.0F, 1.0F)
+  };
+  data.screenInfo = {width, height, 1.0F / std::max(width, 1.0F),
+                     1.0F / std::max(height, 1.0F)};
+  data.traceParameters = {
+    safeSettings.reflectionsEnabled ? safeSettings.reflectionMaxDistance : 0.0F,
+    safeSettings.reflectionThickness,
+    safeSettings.indirectRadiusPixels,
+    safeSettings.indirectLightingEnabled ? safeSettings.indirectStrength : 0.0F
+  };
+
+  auto& frame = screenSpaceFrames_[imageIndex];
+  void* mapped = nullptr;
+  if (!checkVk(vkMapMemory(device_, frame.uniformMemory, 0,
+                           sizeof(ScreenSpaceUniformData), 0, &mapped),
+               "vkMapMemory(screen-space uniforms)")) return false;
+  std::memcpy(mapped, &data, sizeof(data));
+  vkUnmapMemory(device_, frame.uniformMemory);
+
+  VkDescriptorBufferInfo bufferInfo{};
+  bufferInfo.buffer = frame.uniformBuffer;
+  bufferInfo.offset = 0;
+  bufferInfo.range = sizeof(ScreenSpaceUniformData);
+
+  const std::array<VkDescriptorImageInfo, 6> images{{
+    {hdrSampler_, hdrImageViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {depthSampler_, depthImageViews_[imageIndex], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
+    {screenSpaceSampler_, gbufferNormalViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {screenSpaceSampler_, gbufferAlbedoViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {prefilteredEnvironmentMap_.sampler, prefilteredEnvironmentMap_.view,
+     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {brdfIntegrationLut_.sampler, brdfIntegrationLut_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+  }};
+  std::array<VkWriteDescriptorSet, 7> writes{};
+  writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+  writes[0].dstSet = frame.descriptorSet;
+  writes[0].dstBinding = 0;
+  writes[0].descriptorCount = 1;
+  writes[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+  writes[0].pBufferInfo = &bufferInfo;
+  for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(images.size()); ++i) {
+    writes[i + 1U].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    writes[i + 1U].dstSet = frame.descriptorSet;
+    writes[i + 1U].dstBinding = i + 1U;
+    writes[i + 1U].descriptorCount = 1;
+    writes[i + 1U].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    writes[i + 1U].pImageInfo = &images[i];
+  }
+  vkUpdateDescriptorSets(device_, static_cast<std::uint32_t>(writes.size()),
+                         writes.data(), 0, nullptr);
+  return true;
+}
+
+void VulkanContext::cleanupScreenSpaceResources() {
+  if (ssrPipeline_ != VK_NULL_HANDLE) {
+    vkDestroyPipeline(device_, ssrPipeline_, nullptr);
+    ssrPipeline_ = VK_NULL_HANDLE;
+  }
+  if (ssgiPipeline_ != VK_NULL_HANDLE) {
+    vkDestroyPipeline(device_, ssgiPipeline_, nullptr);
+    ssgiPipeline_ = VK_NULL_HANDLE;
+  }
+  if (screenSpacePipelineLayout_ != VK_NULL_HANDLE) {
+    vkDestroyPipelineLayout(device_, screenSpacePipelineLayout_, nullptr);
+    screenSpacePipelineLayout_ = VK_NULL_HANDLE;
+  }
+  for (auto& target : ssrTargets_) {
+    if (target.framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device_, target.framebuffer, nullptr);
+    if (target.view != VK_NULL_HANDLE) vkDestroyImageView(device_, target.view, nullptr);
+    if (target.image != VK_NULL_HANDLE) vkDestroyImage(device_, target.image, nullptr);
+    if (target.memory != VK_NULL_HANDLE) vkFreeMemory(device_, target.memory, nullptr);
+    target = {};
+  }
+  for (auto& target : ssgiTargets_) {
+    if (target.framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device_, target.framebuffer, nullptr);
+    if (target.view != VK_NULL_HANDLE) vkDestroyImageView(device_, target.view, nullptr);
+    if (target.image != VK_NULL_HANDLE) vkDestroyImage(device_, target.image, nullptr);
+    if (target.memory != VK_NULL_HANDLE) vkFreeMemory(device_, target.memory, nullptr);
+    target = {};
+  }
+  ssrTargets_.clear();
+  ssgiTargets_.clear();
+  for (auto& frame : screenSpaceFrames_) {
+    if (frame.uniformBuffer != VK_NULL_HANDLE) vkDestroyBuffer(device_, frame.uniformBuffer, nullptr);
+    if (frame.uniformMemory != VK_NULL_HANDLE) vkFreeMemory(device_, frame.uniformMemory, nullptr);
+    frame = {};
+  }
+  screenSpaceFrames_.clear();
+  if (screenSpaceDescriptorPool_ != VK_NULL_HANDLE) {
+    vkDestroyDescriptorPool(device_, screenSpaceDescriptorPool_, nullptr);
+    screenSpaceDescriptorPool_ = VK_NULL_HANDLE;
+  }
+  if (screenSpaceDescriptorSetLayout_ != VK_NULL_HANDLE) {
+    vkDestroyDescriptorSetLayout(device_, screenSpaceDescriptorSetLayout_, nullptr);
+    screenSpaceDescriptorSetLayout_ = VK_NULL_HANDLE;
+  }
+  if (screenSpaceSampler_ != VK_NULL_HANDLE) {
+    vkDestroySampler(device_, screenSpaceSampler_, nullptr);
+    screenSpaceSampler_ = VK_NULL_HANDLE;
+  }
+  if (depthSampler_ != VK_NULL_HANDLE) {
+    vkDestroySampler(device_, depthSampler_, nullptr);
+    depthSampler_ = VK_NULL_HANDLE;
+  }
+  if (screenSpaceRenderPass_ != VK_NULL_HANDLE) {
+    vkDestroyRenderPass(device_, screenSpaceRenderPass_, nullptr);
+    screenSpaceRenderPass_ = VK_NULL_HANDLE;
+  }
+  screenSpaceExtent_ = {};
+}
 bool VulkanContext::createToneMappingResources() {
   VkDescriptorSetLayoutBinding binding{};
   binding.binding = 0; binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
