@@ -30,14 +30,14 @@ int main() {
     const std::uint64_t buttonId = button.id;
     require(canvas.setParent(buttonId,panelId),"Button should be parented to the panel.");
 
-    const rage::UiRect buttonRect=canvas.absoluteRect(button.id);
+    const rage::UiRect buttonRect=canvas.absoluteRect(buttonId);
     require(std::abs(buttonRect.position.x-124.0F)<1.0e-4F &&
             std::abs(buttonRect.position.y-112.0F)<1.0e-4F,
             "Child UI position must be relative to its parent panel.");
     const glm::vec2 hitPoint=buttonRect.position+buttonRect.size*0.5F;
-    require(canvas.hitTest(hitPoint).has_value() && *canvas.hitTest(hitPoint)==button.id,
+    require(canvas.hitTest(hitPoint).has_value() && *canvas.hitTest(hitPoint)==buttonId,
             "UI hit testing should return the top-most interactive/control element.");
-    require(!canvas.setParent(panel.id,button.id),
+    require(!canvas.setParent(panelId,buttonId),
             "UI hierarchy must reject parent cycles and non-panel parents.");
 
     auto& slider=canvas.create(rage::UiElementType::Slider,"Music");
@@ -64,7 +64,7 @@ int main() {
     require(loadedSlider && std::abs(loadedSlider->value-0.75F)<1.0e-5F,
             "UI control values must persist.");
 
-    require(loaded.remove(panel.id),"Removing a panel should succeed.");
+    require(loaded.remove(panelId),"Removing a panel should succeed.");
     require(!loaded.find(buttonId),"Removing a panel should also remove its descendants.");
 
     std::error_code ignored;
