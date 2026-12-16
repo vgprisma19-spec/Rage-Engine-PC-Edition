@@ -135,8 +135,10 @@ int main() {
       "\\"scenes\\":[{\\"nodes\\":[0]}],\\"scene\\":0}";
     while ((glbJson.size() & 3U) != 0U) glbJson.push_back(' ');
     std::vector<std::uint8_t> glbBytes;
+    std::vector<std::uint8_t> glbBinary = gltfBinary;
+    while ((glbBinary.size() & 3U) != 0U) glbBinary.push_back(0U);
     const std::uint32_t jsonChunkLength = static_cast<std::uint32_t>(glbJson.size());
-    const std::uint32_t binaryChunkLength = static_cast<std::uint32_t>(gltfBinary.size());
+    const std::uint32_t binaryChunkLength = static_cast<std::uint32_t>(glbBinary.size());
     const std::uint32_t glbTotalLength = 12U + 8U + jsonChunkLength + 8U + binaryChunkLength;
     appendU32(glbBytes,0x46546c67U); // glTF magic
     appendU32(glbBytes,2U);
@@ -146,7 +148,7 @@ int main() {
     glbBytes.insert(glbBytes.end(),glbJson.begin(),glbJson.end());
     appendU32(glbBytes,binaryChunkLength);
     appendU32(glbBytes,0x004e4942U); // BIN chunk
-    glbBytes.insert(glbBytes.end(),gltfBinary.begin(),gltfBinary.end());
+    glbBytes.insert(glbBytes.end(),glbBinary.begin(),glbBinary.end());
     const fs::path glbPath=root/"triangle.glb";
     {
       std::ofstream output(glbPath,std::ios::binary);
