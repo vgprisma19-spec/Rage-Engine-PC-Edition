@@ -20,7 +20,7 @@ Import creates an Empty model root and a hierarchy of source nodes, preserving l
 
 Assimp's VRML importer in this version invokes a separate MeshLab clone-and-patch step at configure time, which failed in the Windows CI environment. The build therefore disables that optional Assimp path while keeping Assimp's independent X3D importer enabled.
 
-RAGE supplies a built-in ASCII VRML97 reader for IndexedFaceSet coordinate arrays and polygon index lists. It triangulates polygon fans, generates averaged vertex normals and reconstructs those meshes when a saved scene is reopened. This is a useful geometry importer, not a complete VRML scene-graph implementation: arbitrary VRML nodes, sensors, scripts, interpolators, texture transforms and all primitive-node semantics are not fully imported. X3D XML is handled through Assimp; X3D Classic/VRML encodings should be treated as partial unless the file is accepted by the selected upstream importer.
+RAGE supplies a built-in ASCII VRML97 / X3D Classic reader for IndexedFaceSet coordinate arrays and polygon index lists. It triangulates polygon fans, generates averaged vertex normals and reconstructs those meshes when a saved scene is reopened. This is a useful geometry importer, not a complete VRML scene-graph implementation: arbitrary VRML nodes, sensors, scripts, interpolators, texture transforms and all primitive-node semantics are not fully imported. X3D XML is handled through Assimp; the `.x3dv` Classic encoding also uses the built-in IndexedFaceSet reader.
 
 ### Import boundaries
 
