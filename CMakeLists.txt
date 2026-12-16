@@ -70,10 +70,13 @@ add_custom_command(OUTPUT "${RAGE_SSR_FRAGMENT_SPV}"
 add_custom_command(OUTPUT "${RAGE_SSGI_FRAGMENT_SPV}"
  COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssgi.frag" -o "${RAGE_SSGI_FRAGMENT_SPV}"
  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssgi.frag" VERBATIM)
+add_custom_command(OUTPUT "${RAGE_DEPTH_PYRAMID_FRAGMENT_SPV}"
+ COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag "${CMAKE_CURRENT_SOURCE_DIR}/shaders/depth_pyramid.frag" -o "${RAGE_DEPTH_PYRAMID_FRAGMENT_SPV}"
+ DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/depth_pyramid.frag" VERBATIM)
 add_custom_target(rage_shaders ALL DEPENDS "${RAGE_VERTEX_SPV}" "${RAGE_FRAGMENT_SPV}"
  "${RAGE_TONEMAP_VERTEX_SPV}" "${RAGE_TONEMAP_FRAGMENT_SPV}" "${RAGE_SHADOW_VERTEX_SPV}"
  "${RAGE_SKY_VERTEX_SPV}" "${RAGE_SKY_FRAGMENT_SPV}"
- "${RAGE_SSR_FRAGMENT_SPV}" "${RAGE_SSGI_FRAGMENT_SPV}")
+ "${RAGE_SSR_FRAGMENT_SPV}" "${RAGE_SSGI_FRAGMENT_SPV}" "${RAGE_DEPTH_PYRAMID_FRAGMENT_SPV}")
 add_library(rage_core
  src/core/Engine.cpp src/core/Time.cpp src/core/JobSystem.cpp src/core/InputReplay.cpp
  src/editor/EditorLayer.cpp src/platform/Window.cpp src/platform/InputSystem.cpp
