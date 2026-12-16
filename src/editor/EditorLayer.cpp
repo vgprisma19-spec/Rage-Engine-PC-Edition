@@ -345,15 +345,18 @@ bool pointInQuad(const ImVec2& point, const std::array<ImVec2, 4>& quad) {
   return true;
 }
 
-std::optional<std::filesystem::path> chooseObjFile() {
+std::optional<std::filesystem::path> chooseModelFile() {
   std::array<wchar_t, 32768> filename{};
-  const wchar_t filter[] = L"Wavefront OBJ (*.obj)\0*.obj\0All files (*.*)\0*.*\0\0";
+  const wchar_t filter[] =
+    L"RAGE supported 3D models (*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.x3d;*.3ds;*.stl;*.ply;*.3mf)\0"
+    L"*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.x3d;*.3ds;*.stl;*.ply;*.3mf\0"
+    L"All files (*.*)\0*.*\0\0";
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
   dialog.lpstrFilter = filter;
   dialog.lpstrFile = filename.data();
   dialog.nMaxFile = static_cast<DWORD>(filename.size());
-  dialog.lpstrTitle = L"Import a 3D model into RAGE";
+  dialog.lpstrTitle = L"Import a 3D model or scene into RAGE";
   dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
   if (!GetOpenFileNameW(&dialog)) return std::nullopt;
   return std::filesystem::path(filename.data());
@@ -2115,51 +2118,44 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
     ImGui::SameLine();
   }
   if (activeAssetTab_ == 1) {
-    if (ImGui::Button("IMPORT OBJ", {112.0F, 27.0F})) {
-      const auto selectedFile = chooseObjFile();
+    if (ImGui::Button("IMPORT 3D MODEL...", {150.0F, 27.0F})) {
+      const auto selectedFile = chooseModelFile();
       if (selectedFile) {
         const SceneSnapshot before = scene.snapshot();
-        std::filesystem::path destination;
-        bool copiedAsset = false;
+        const std::size_t firstImportedEntity = scene.entities().size();
         try {
-          std::filesystem::create_directories(folder);
-          destination = folder / selectedFile->filename();
-          std::error_code canonicalError;
-          const auto sourceCanonical = std::filesystem::weakly_canonical(*selectedFile, canonicalError);
-          canonicalError.clear();
-          const auto targetCanonical = std::filesystem::weakly_canonical(destination, canonicalError);
-          bool sameFile = !canonicalError && sourceCanonical == targetCanonical;
-
-          if (!sameFile && std::filesystem::exists(destination)) {
-            const auto stem = selectedFile->stem().string();
-            const auto extension = selectedFile->extension().string();
-            unsigned int suffix = 1;
-            do {
-              destination = folder / (stem + "_" + std::to_string(suffix++) + extension);
-            } while (std::filesystem::exists(destination));
-          }
-          if (!sameFile) {
-            std::filesystem::copy_file(*selectedFile, destination,
-                                       std::filesystem::copy_options::none);
-            copiedAsset = true;
-          } else {
-            destination = *selectedFile;
-          }
-
           std::string importError;
-          if (scene.importObj(destination, &importError)) {
-            selectedEntity_ = scene.entities().back().id;
-            recordCommand(scene, before, "Import OBJ model");
-            statusMessage_ = "Imported " + destination.filename().string();
-          } else {
-            if (copiedAsset) {
-              std::error_code removeError;
-              std::filesystem::remove(destination, removeError);
+          if (scene.importModel(*selectedFile, &importError)) {
+            selectedEntity_ = 0;
+            for (std::size_t index = firstImportedEntity; index < scene.entities().size(); ++index) {
+              const auto& entity = scene.entities()[index];
+              if (entity.meshRenderer) selectedEntity_ = entity.id;
             }
-            statusMessage_ = "OBJ import failed: " + importError;
+            recordCommand(scene, before, "Import 3D model");
+            statusMessage_ = "Imported " + selectedFile->filename().string() +
+              " with Assimp. Source file and external dependencies remain linked at their original path.";
+          } else {
+            statusMessage_ = "Model import failed: " + importError;
+          }
+
+          // Keep a project-local copy for packaging and Content Browser visibility.
+          // The scene's source link remains absolute so external .bin/.mtl/texture files
+          // continue to resolve even when the input format uses sidecar dependencies.
+          if (selectedFile->parent_path() != folder) {
+            std::filesystem::create_directories(folder);
+            auto destination = folder / selectedFile->filename();
+            if (std::filesystem::exists(destination)) {
+              const auto stem = selectedFile->stem().string();
+              const auto extension = selectedFile->extension().string();
+              unsigned int suffix = 1;
+              do {
+                destination = folder / (stem + "_" + std::to_string(suffix++) + extension);
+              } while (std::filesystem::exists(destination));
+            }
+            std::filesystem::copy_file(*selectedFile, destination, std::filesystem::copy_options::none);
           }
         } catch (const std::exception& exception) {
-          statusMessage_ = "OBJ import failed: " + std::string(exception.what());
+          statusMessage_ = "Model import failed: " + std::string(exception.what());
         }
       }
     }
