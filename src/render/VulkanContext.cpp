@@ -9,6 +9,7 @@
 #include "render/RenderGraph.hpp"
 #include "render/ViewFrustum.hpp"
 #include "render/EnvironmentMap.hpp"
+#include "render/PhysicalAtmosphere.hpp"
 
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>
@@ -96,6 +97,13 @@ constexpr std::array<std::uint16_t, 36> kCubeIndices{{
 struct TransformPushConstants {
   glm::mat4 modelViewProjection;
 };
+
+struct alignas(16) SkyPushConstants {
+  glm::mat4 inverseViewProjection{1.0F};
+  glm::vec4 cameraPosition{0.0F};
+};
+static_assert(sizeof(SkyPushConstants) == 80,
+              "Sky push constants must match the fullscreen atmosphere shader.");
 static_assert(sizeof(TransformPushConstants) == 64,
               "Transform push constants must fit Vulkan's guaranteed 128-byte limit.");
 
@@ -345,7 +353,7 @@ bool VulkanContext::initialize(GLFWwindow* window) {
   if (!selectPhysicalDevice() || !createLogicalDevice() || !createDrawDescriptorResources()) return false;
   if (!createSwapchain(window) || !createImageViews() || !createDepthResources() ||
       !createHdrResources() || !createRenderPass() || !createFramebuffers() ||
-      !createSceneFramebuffers() || !createGraphicsPipeline() ||
+      !createSceneFramebuffers() || !createGraphicsPipeline() || !createSkyPipeline() ||
       !createToneMappingResources() || !createToneMappingPipeline() ||
       !createShadowResources() || !createShadowRenderPass() ||
       !createShadowFramebuffer() || !createShadowPipeline() ||
@@ -1309,6 +1317,55 @@ bool VulkanContext::createIblTexture(const std::vector<glm::vec4>& pixels,
 }
 
 bool VulkanContext::createDefaultIblResources() {
+  render::PhysicalAtmosphereSettings atmosphereSettings;
+  atmosphereSettings.sunDirection = glm::normalize(glm::vec3(0.45F, 0.80F, 0.38F));
+  atmosphereSettings.turbidity = 2.2F;
+
+  render::RadianceHdrImage sky;
+  render::IblCpuMaps maps;
+  render::IblGenerationSettings iblSettings;
+  iblSettings.environmentSize = 128;
+  iblSettings.irradianceSize = 16;
+  iblSettings.prefilteredSize = 128;
+  iblSettings.prefilteredMipLevels = 8;
+  iblSettings.brdfSize = 64;
+  iblSettings.sampleCount = 64;
+
+  std::string generationError;
+  const bool generated = render::generatePhysicalAtmosphereSky(
+    sky, atmosphereSettings, &generationError) &&
+    render::generateIblCpuMaps(sky, maps, iblSettings, &generationError);
+
+  if (generated) {
+    TextureResource newEnvironment, newIrradiance, newPrefiltered, newBrdf;
+    const bool uploaded =
+      createIblTexture(maps.environmentFaces, maps.environmentSize, maps.environmentSize,
+                       6, 1, true, newEnvironment) &&
+      createIblTexture(maps.irradianceFaces, maps.irradianceSize, maps.irradianceSize,
+                       6, 1, true, newIrradiance) &&
+      createIblTexture(maps.prefilteredFaces, maps.prefilteredSize, maps.prefilteredSize,
+                       6, maps.prefilteredMipLevels, true, newPrefiltered) &&
+      createIblTexture(maps.brdfLut, maps.brdfSize, maps.brdfSize, 1, 1, false, newBrdf);
+
+    if (uploaded) {
+      environmentMap_ = newEnvironment;
+      irradianceMap_ = newIrradiance;
+      prefilteredEnvironmentMap_ = newPrefiltered;
+      brdfIntegrationLut_ = newBrdf;
+      environmentLoaded_ = false;
+      std::cout << "Generated physical Rayleigh/Mie sky and diffuse/specular IBL environment.\n";
+      return true;
+    }
+
+    destroyTextureResource(newBrdf);
+    destroyTextureResource(newPrefiltered);
+    destroyTextureResource(newIrradiance);
+    destroyTextureResource(newEnvironment);
+    generationError = "Vulkan upload of the generated atmosphere IBL failed.";
+  }
+
+  std::cerr << "Physical atmosphere IBL unavailable; using neutral environment: "
+            << generationError << '\n';
   const std::vector<glm::vec4> defaultEnvironment(6U, glm::vec4(0.035F, 0.035F, 0.035F, 1.0F));
   const std::vector<glm::vec4> defaultIrradiance(6U, glm::vec4(0.11F, 0.11F, 0.11F, 1.0F));
   const std::vector<glm::vec4> defaultBrdf{{1.0F, 0.0F, 0.0F, 1.0F}};
@@ -2174,6 +2231,110 @@ bool VulkanContext::createGraphicsPipeline() {
   return success;
 }
 
+
+bool VulkanContext::createSkyPipeline() {
+  std::vector<std::uint32_t> vertexCode;
+  std::vector<std::uint32_t> fragmentCode;
+  const auto shaderDirectory = executableDirectory() / L"shaders";
+  if (!loadShader(shaderDirectory / L"sky.vert.spv", vertexCode) ||
+      !loadShader(shaderDirectory / L"sky.frag.spv", fragmentCode)) return false;
+
+  const VkShaderModule vertexModule = createShaderModule(device_, vertexCode);
+  if (vertexModule == VK_NULL_HANDLE) return false;
+  const VkShaderModule fragmentModule = createShaderModule(device_, fragmentCode);
+  if (fragmentModule == VK_NULL_HANDLE) {
+    vkDestroyShaderModule(device_, vertexModule, nullptr);
+    return false;
+  }
+
+  VkPipelineShaderStageCreateInfo vertexStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+  vertexStage.module = vertexModule;
+  vertexStage.pName = "main";
+  VkPipelineShaderStageCreateInfo fragmentStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  fragmentStage.module = fragmentModule;
+  fragmentStage.pName = "main";
+  const std::array stages{vertexStage, fragmentStage};
+
+  VkPipelineVertexInputStateCreateInfo vertexInput{
+    VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  VkPipelineInputAssemblyStateCreateInfo inputAssembly{
+    VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+
+  VkPipelineViewportStateCreateInfo viewportState{
+    VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  viewportState.viewportCount = 1;
+  viewportState.scissorCount = 1;
+
+  VkPipelineRasterizationStateCreateInfo rasterizer{
+    VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
+  rasterizer.cullMode = VK_CULL_MODE_NONE;
+  rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  rasterizer.lineWidth = 1.0F;
+
+  VkPipelineMultisampleStateCreateInfo multisampling{
+    VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+
+  VkPipelineDepthStencilStateCreateInfo depthStencil{
+    VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  depthStencil.depthTestEnable = VK_FALSE;
+  depthStencil.depthWriteEnable = VK_FALSE;
+
+  VkPipelineColorBlendAttachmentState blendAttachment{};
+  blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                   VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  VkPipelineColorBlendStateCreateInfo blending{
+    VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  blending.attachmentCount = 1;
+  blending.pAttachments = &blendAttachment;
+
+  const std::array dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size());
+  dynamic.pDynamicStates = dynamicStates.data();
+
+  VkPushConstantRange pushRange{};
+  pushRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  pushRange.offset = 0;
+  pushRange.size = sizeof(SkyPushConstants);
+  VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  layoutInfo.setLayoutCount = 1;
+  layoutInfo.pSetLayouts = &drawDescriptorSetLayout_;
+  layoutInfo.pushConstantRangeCount = 1;
+  layoutInfo.pPushConstantRanges = &pushRange;
+
+  bool success = checkVk(vkCreatePipelineLayout(device_, &layoutInfo, nullptr, &skyPipelineLayout_),
+                         "vkCreatePipelineLayout(sky)");
+  if (success) {
+    VkGraphicsPipelineCreateInfo pipelineInfo{
+      VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    pipelineInfo.stageCount = static_cast<std::uint32_t>(stages.size());
+    pipelineInfo.pStages = stages.data();
+    pipelineInfo.pVertexInputState = &vertexInput;
+    pipelineInfo.pInputAssemblyState = &inputAssembly;
+    pipelineInfo.pViewportState = &viewportState;
+    pipelineInfo.pRasterizationState = &rasterizer;
+    pipelineInfo.pMultisampleState = &multisampling;
+    pipelineInfo.pDepthStencilState = &depthStencil;
+    pipelineInfo.pColorBlendState = &blending;
+    pipelineInfo.pDynamicState = &dynamic;
+    pipelineInfo.layout = skyPipelineLayout_;
+    pipelineInfo.renderPass = sceneRenderPass_;
+    pipelineInfo.subpass = 0;
+    success = checkVk(vkCreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &pipelineInfo,
+                                                 nullptr, &skyPipeline_),
+                      "vkCreateGraphicsPipelines(sky)");
+  }
+
+  vkDestroyShaderModule(device_, fragmentModule, nullptr);
+  vkDestroyShaderModule(device_, vertexModule, nullptr);
+  return success;
+}
+
 bool VulkanContext::createFramebuffers() {
   swapchainFramebuffers_.resize(swapchainImageViews_.size(), VK_NULL_HANDLE);
   for (std::size_t i = 0; i < swapchainImageViews_.size(); ++i) {
@@ -2359,6 +2520,20 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
       scenePassActive = true;
       vkCmdSetViewport(commandBuffer, 0, 1, &viewport);
       vkCmdSetScissor(commandBuffer, 0, 1, &viewportScissor);
+
+      const auto skyUniform = drawUniformResources_.find(0);
+      if (skyUniform == drawUniformResources_.end()) return false;
+      const VkDescriptorSet skySet = skyUniform->second.descriptorSets[currentFrame_];
+      SkyPushConstants skyData;
+      skyData.inverseViewProjection = glm::inverse(viewProjection);
+      skyData.cameraPosition = glm::vec4(camera_.position(), 1.0F);
+      vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
+      vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              skyPipelineLayout_, 0, 1, &skySet, 0, nullptr);
+      vkCmdPushConstants(commandBuffer, skyPipelineLayout_, VK_SHADER_STAGE_FRAGMENT_BIT,
+                         0, sizeof(SkyPushConstants), &skyData);
+      vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+
       vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline_);
       for (const auto* instancePointer : visibleInstances) {
         const auto& instance = *instancePointer;
@@ -2639,7 +2814,8 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
   gridInstance.material.shadingModel = ShadingModel::Unlit;
   gridInstance.material.baseColor = glm::vec4(1.0F);
   if (!ensureDrawUniformResources(gridInstance.entityId) ||
-      !updateDrawUniform(gridInstance, currentFrame_)) {
+      !updateDrawUniform(gridInstance, currentFrame_) ||
+      !updateDrawTextureDescriptors(gridInstance, currentFrame_)) {
     return false;
   }
 
@@ -2703,7 +2879,7 @@ bool VulkanContext::recreateSwapchain(GLFWwindow* window) {
   const bool recreated =
     createSwapchain(window) && createImageViews() && createDepthResources() &&
     createHdrResources() && createRenderPass() && createFramebuffers() &&
-    createSceneFramebuffers() && createGraphicsPipeline() &&
+    createSceneFramebuffers() && createGraphicsPipeline() && createSkyPipeline() &&
     createToneMappingResources() && createToneMappingPipeline();
   return recreated && initializeImGuiRenderer();
 }
@@ -2796,6 +2972,8 @@ void VulkanContext::cleanupSwapchain() {
     if (framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device_, framebuffer, nullptr);
   swapchainFramebuffers_.clear();
 
+  if (skyPipeline_ != VK_NULL_HANDLE) { vkDestroyPipeline(device_, skyPipeline_, nullptr); skyPipeline_ = VK_NULL_HANDLE; }
+  if (skyPipelineLayout_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, skyPipelineLayout_, nullptr); skyPipelineLayout_ = VK_NULL_HANDLE; }
   if (graphicsPipeline_ != VK_NULL_HANDLE) { vkDestroyPipeline(device_, graphicsPipeline_, nullptr); graphicsPipeline_ = VK_NULL_HANDLE; }
   if (pipelineLayout_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr); pipelineLayout_ = VK_NULL_HANDLE; }
   if (toneMapPipeline_ != VK_NULL_HANDLE) { vkDestroyPipeline(device_, toneMapPipeline_, nullptr); toneMapPipeline_ = VK_NULL_HANDLE; }
