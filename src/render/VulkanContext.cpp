@@ -97,6 +97,10 @@ constexpr std::array<std::uint16_t, 36> kCubeIndices{{
 
 struct TransformPushConstants {
   glm::mat4 modelViewProjection;
+  glm::mat4 previousModelViewProjection;
+};
+struct ShadowTransformPushConstants {
+  glm::mat4 lightModelViewProjection;
 };
 
 struct alignas(16) SkyPushConstants {
@@ -105,8 +109,10 @@ struct alignas(16) SkyPushConstants {
 };
 static_assert(sizeof(SkyPushConstants) == 80,
               "Sky push constants must match the fullscreen atmosphere shader.");
-static_assert(sizeof(TransformPushConstants) == 64,
-              "Transform push constants must fit Vulkan's guaranteed 128-byte limit.");
+static_assert(sizeof(TransformPushConstants) == 128,
+              "Motion-vector transforms use Vulkan's guaranteed 128-byte push-constant limit.");
+static_assert(sizeof(ShadowTransformPushConstants) == 64,
+              "Shadow push constants must remain one matrix.");
 
 struct alignas(16) ToneMapPushConstants {
   std::int32_t swapchainIsSrgb{1};
@@ -3357,9 +3363,9 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
         for (const auto& instance : instances) {
           if (!instance.castShadows || !instance.directionalLight.castShadows) continue;
-          const TransformPushConstants transform{shadowViewProjections_[cascade] * instance.model};
+          const ShadowTransformPushConstants transform{shadowViewProjections_[cascade] * instance.model};
           vkCmdPushConstants(commandBuffer, shadowPipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT,
-                             0, sizeof(TransformPushConstants), &transform);
+                             0, sizeof(ShadowTransformPushConstants), &transform);
           if (instance.mesh) {
             const auto mesh = importedMeshBuffers_.find(instance.entityId);
             if (mesh == importedMeshBuffers_.end()) {
@@ -3430,7 +3436,12 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
         const auto& instance = *instancePointer;
         const auto uniform = drawUniformResources_.find(instance.entityId);
         if (uniform == drawUniformResources_.end()) return false;
-        const TransformPushConstants transforms{viewProjection * instance.model};
+        const glm::mat4 previousViewProjection = hasPreviousSceneTransforms_
+           ? previousViewProjection_ : viewProjection;
+         const TransformPushConstants transforms{
+           viewProjection * instance.model,
+           previousViewProjection * instance.previousModel
+         };
         vkCmdPushConstants(commandBuffer, pipelineLayout_, VK_SHADER_STAGE_VERTEX_BIT,
                            0, sizeof(TransformPushConstants), &transforms);
         const VkDescriptorSet drawSet = uniform->second.descriptorSets[currentFrame_];
