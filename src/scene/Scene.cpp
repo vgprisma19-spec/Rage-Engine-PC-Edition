@@ -8,6 +8,8 @@
 #include <assimp/pbrmaterial.h>
 
 #include <algorithm>
+#include <cctype>
+#include <unordered_map>
 #include <array>
 #include <fstream>
 #include <limits>
@@ -234,6 +236,71 @@ std::shared_ptr<MeshGeometry> loadObjGeometry(const std::filesystem::path& path)
   const float maximum = std::numeric_limits<float>::max();
   geometry->boundsMin = glm::vec3(maximum);
   geometry->boundsMax = glm::vec3(-maximum);
+  for (const auto& vertex : geometry->vertices) {
+    geometry->boundsMin = glm::min(geometry->boundsMin, vertex.position);
+    geometry->boundsMax = glm::max(geometry->boundsMax, vertex.position);
+  }
+  return geometry;
+}
+
+std::shared_ptr<MeshGeometry> loadAssimpMeshGeometry(
+    const std::filesystem::path& path, std::uint32_t meshIndex) {
+  Assimp::Importer importer;
+  constexpr unsigned int flags =
+    aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace |
+    aiProcess_JoinIdenticalVertices | aiProcess_ImproveCacheLocality |
+    aiProcess_ValidateDataStructure | aiProcess_FindInvalidData |
+    aiProcess_SortByPType | aiProcess_LimitBoneWeights | aiProcess_FlipUVs;
+  const aiScene* source = importer.ReadFile(path.string(), flags);
+  if (!source || meshIndex >= source->mNumMeshes || !source->mMeshes[meshIndex]) {
+    throw std::runtime_error("Could not reload imported mesh from " + path.string() +
+                             ": " + importer.GetErrorString());
+  }
+  const aiMesh* mesh = source->mMeshes[meshIndex];
+  if (!mesh->HasPositions() || mesh->mNumVertices == 0 ||
+      mesh->mNumVertices > 4'000'000U) {
+    throw std::runtime_error("Imported mesh has missing or unsupported vertex data.");
+  }
+  auto geometry = std::make_shared<MeshGeometry>();
+  geometry->vertices.reserve(mesh->mNumVertices);
+  const aiVector3D zero{0.0F, 0.0F, 0.0F};
+  for (unsigned int index = 0; index < mesh->mNumVertices; ++index) {
+    const aiVector3D& position = mesh->mVertices[index];
+    const aiVector3D& normal = mesh->HasNormals() ? mesh->mNormals[index] : aiVector3D(0, 1, 0);
+    const aiVector3D& uv = mesh->HasTextureCoords(0) ? mesh->mTextureCoords[0][index] : zero;
+    const aiVector3D& tangent = mesh->HasTangentsAndBitangents() ? mesh->mTangents[index] : aiVector3D(1,0,0);
+    float sign = 1.0F;
+    if (mesh->HasTangentsAndBitangents()) {
+      const aiVector3D cross = normal ^ tangent;
+      sign = cross * mesh->mBitangents[index] < 0.0F ? -1.0F : 1.0F;
+    }
+    glm::vec3 color{0.78F, 0.80F, 0.86F};
+    if (mesh->HasVertexColors(0)) {
+      const aiColor4D& sourceColor = mesh->mColors[0][index];
+      color = {sourceColor.r, sourceColor.g, sourceColor.b};
+    }
+    const glm::vec3 normalValue{normal.x, normal.y, normal.z};
+    const float normalLength = glm::length(normalValue);
+    geometry->vertices.push_back({
+      {position.x, position.y, position.z}, color,
+      normalLength > 1.0e-6F ? normalValue / normalLength : glm::vec3(0,1,0),
+      {uv.x, uv.y}, {tangent.x, tangent.y, tangent.z, sign}
+    });
+  }
+  for (unsigned int faceIndex = 0; faceIndex < mesh->mNumFaces; ++faceIndex) {
+    const aiFace& face = mesh->mFaces[faceIndex];
+    if (face.mNumIndices != 3) continue;
+    for (unsigned int corner = 0; corner < 3; ++corner) {
+      const unsigned int vertexIndex = face.mIndices[corner];
+      if (vertexIndex >= mesh->mNumVertices) {
+        throw std::runtime_error("Imported model contains an invalid triangle index.");
+      }
+      geometry->indices.push_back(vertexIndex);
+    }
+  }
+  if (geometry->indices.empty()) throw std::runtime_error("Imported mesh contains no triangles.");
+  geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+  geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
   for (const auto& vertex : geometry->vertices) {
     geometry->boundsMin = glm::min(geometry->boundsMin, vertex.position);
     geometry->boundsMax = glm::max(geometry->boundsMax, vertex.position);
@@ -626,6 +693,7 @@ bool Scene::importModel(const std::filesystem::path& path, std::string* error) {
         Entity& meshEntity = createEntity(meshName, EntityKind::Mesh);
         const std::uint64_t meshEntityId = meshEntity.id;
         meshEntity.meshRenderer->assetPath = std::filesystem::absolute(path).lexically_normal().string();
+        meshEntity.meshRenderer->assetMeshIndex = meshIndex;
         meshEntity.meshRenderer->geometry = std::move(geometry);
         if (!setParent(meshEntityId, groupId, false)) {
           throw std::runtime_error("Could not attach imported mesh to its source node.");
@@ -691,7 +759,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
   try {
     Json root;
     root["format"] = "RAGE Scene";
-    root["version"] = 6;
+    root["version"] = 7;
     root["entities"] = Json::array();
 
     for (const auto& entity : entities_) {
@@ -699,6 +767,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
       if (entity.meshRenderer) {
         components["meshRenderer"] = {
           {"assetPath", entity.meshRenderer->assetPath},
+          {"assetMeshIndex", entity.meshRenderer->assetMeshIndex},
           {"tint", toJson(entity.meshRenderer->tint)},
           {"castShadows", entity.meshRenderer->castShadows},
           {"receiveShadows", entity.meshRenderer->receiveShadows}
@@ -795,13 +864,14 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
     input >> root;
     const int version = root.value("version", 0);
     if (!root.is_object() || root.value("format", std::string{}) != "RAGE Scene" ||
-        (version < 1 || version > 6) || !root.contains("entities") ||
+        (version < 1 || version > 7) || !root.contains("entities") ||
         !root["entities"].is_array()) {
       throw std::runtime_error("Unsupported or invalid RAGE scene.");
     }
 
     std::vector<Entity> loadedEntities;
     loadedEntities.reserve(root["entities"].size());
+    std::unordered_map<std::string, std::shared_ptr<MeshGeometry>> geometryCache;
     std::uint64_t maximumId = 0;
 
     for (const auto& item : root["entities"]) {
@@ -838,6 +908,7 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
           const auto& component = components["meshRenderer"];
           entity.meshRenderer.emplace();
           entity.meshRenderer->assetPath = component.value("assetPath", std::string{});
+          entity.meshRenderer->assetMeshIndex = component.value("assetMeshIndex", 0U);
           entity.meshRenderer->tint = fromJson(component.value("tint", Json{}), glm::vec3(1.0F));
           entity.meshRenderer->castShadows = component.value("castShadows", true);
           entity.meshRenderer->receiveShadows = component.value("receiveShadows", true);
@@ -900,12 +971,17 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
       }
 
       if (entity.meshRenderer && !entity.meshRenderer->assetPath.empty()) {
-        const std::filesystem::path assetPath(entity.meshRenderer->assetPath);
-        if (assetPath.extension() != ".obj" && assetPath.extension() != ".OBJ") {
-          throw std::runtime_error("This build can reload OBJ assets only: " +
-                                   entity.meshRenderer->assetPath);
+        const std::filesystem::path assetPath = std::filesystem::u8path(entity.meshRenderer->assetPath);
+        const std::string cacheKey = std::filesystem::absolute(assetPath).lexically_normal().string() +
+          "#" + std::to_string(entity.meshRenderer->assetMeshIndex);
+        const auto cached = geometryCache.find(cacheKey);
+        if (cached != geometryCache.end()) {
+          entity.meshRenderer->geometry = cached->second;
+        } else {
+          auto geometry = loadAssimpMeshGeometry(assetPath, entity.meshRenderer->assetMeshIndex);
+          geometryCache.emplace(cacheKey, geometry);
+          entity.meshRenderer->geometry = std::move(geometry);
         }
-        entity.meshRenderer->geometry = loadObjGeometry(assetPath);
       }
 
       maximumId = std::max(maximumId, entity.id);
