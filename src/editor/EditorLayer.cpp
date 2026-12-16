@@ -31,8 +31,7 @@
 namespace rage {
 namespace {
 
-constexpr ImGuiWindowFlags Panel =
-  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
+constexpr ImGuiWindowFlags Panel = ImGuiWindowFlags_NoCollapse;
 
 constexpr float kPi = 3.14159265358979323846F;
 
@@ -927,28 +926,82 @@ void EditorLayer::renderToolbar(Scene& scene, AudioSystem& audio) {
   ImGui::SetNextWindowSize({display.x, 42.0F});
   ImGui::Begin("RAGE Main Toolbar", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar);
-  ImGui::TextColored({0.70F, 0.58F, 1.0F, 1.0F}, "RAGE");
-  ImGui::SameLine();
-  ImGui::TextDisabled("ENGINE");
-  ImGui::SameLine(116.0F);
-  ImGui::TextDisabled("SCENE");
-  ImGui::SameLine();
-  if (ImGui::Button("Save Scene")) saveScene(scene);
-  ImGui::SameLine();
-  if (ImGui::Button("Load Scene")) loadScene(scene);
-  ImGui::SameLine();
-  if (ImGui::Button("Project Manager")) {
-    saveScene(scene);
-    saveProjectSettings();
-    audio.stop();
-    projectManagerOpen_ = true;
-    projectLoaded_ = false;
+               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+               ImGuiWindowFlags_MenuBar);
+  if (ImGui::BeginMenuBar()) {
+    ImGui::TextColored({0.70F, 0.58F, 1.0F, 1.0F}, "RAGE");
+    ImGui::SameLine();
+    if (ImGui::BeginMenu("File")) {
+      if (ImGui::MenuItem("Save Scene", "Ctrl+S")) saveScene(scene);
+      if (ImGui::MenuItem("Reload Scene")) loadScene(scene);
+      ImGui::Separator();
+      if (ImGui::MenuItem("Project Manager")) {
+        saveScene(scene);
+        saveProjectSettings();
+        saveUiCanvas();
+        audio.stop();
+        projectManagerOpen_ = true;
+        projectLoaded_ = false;
+      }
+      ImGui::Separator();
+      if (ImGui::MenuItem("Exit")) {
+        // Close the application through GLFW; Engine performs the normal save path.
+        if (GLFWwindow* window = static_cast<GLFWwindow*>(ImGui::GetIO().BackendPlatformUserData))
+          glfwSetWindowShouldClose(window, GLFW_TRUE);
+      }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Edit")) {
+      const bool canUndo = !undoHistory_.empty();
+      const bool canRedo = !redoHistory_.empty();
+      if (ImGui::MenuItem("Undo", "Ctrl+Z", false, canUndo)) {
+        EditorCommand command = std::move(undoHistory_.back());
+        undoHistory_.pop_back();
+        applySceneSnapshot(scene, command.before);
+        redoHistory_.push_back(std::move(command));
+      }
+      if (ImGui::MenuItem("Redo", "Ctrl+Y", false, canRedo)) {
+        EditorCommand command = std::move(redoHistory_.back());
+        redoHistory_.pop_back();
+        applySceneSnapshot(scene, command.after);
+        undoHistory_.push_back(std::move(command));
+      }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Project")) {
+      if (ImGui::MenuItem("Save All")) {
+        saveScene(scene);
+        saveProjectSettings();
+        saveUiCanvas();
+      }
+      if (ImGui::MenuItem("Open Project Folder")) {
+        try {
+          const std::string command = "explorer \"" + activeProjectPath_.string() + "\"";
+          std::system(command.c_str());
+        } catch (...) {
+          statusMessage_ = "Could not open the project folder.";
+        }
+      }
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Window")) {
+      if (ImGui::MenuItem("UI Designer")) uiDesignerVisible_ = true;
+      if (ImGui::MenuItem("Lua Script Editor", nullptr, scriptEditorVisible_))
+        scriptEditorVisible_ = true;
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help")) {
+      ImGui::TextDisabled("RAGE Engine PC Edition 0.21");
+      ImGui::TextDisabled("Vulkan renderer | C++20 | Lua 5.4");
+      ImGui::TextDisabled("Project-based 2D / 3D game engine");
+      ImGui::EndMenu();
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("| %s", scenePath_.c_str());
+    ImGui::SameLine();
+    ImGui::TextDisabled("VULKAN | PC WORKSPACE");
+    ImGui::EndMenuBar();
   }
-  ImGui::SameLine();
-  ImGui::TextDisabled("| %s", scenePath_.c_str());
-  ImGui::SameLine(display.x - 210.0F);
-  ImGui::TextDisabled("VULKAN | PC WORKSPACE");
   ImGui::End();
 }
 
@@ -1859,9 +1912,8 @@ void EditorLayer::renderViewport(Scene& scene, const Camera& camera,
   ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, {0.0F, 0.0F, 0.0F, 0.0F});
   ImGui::Begin("Scene Viewport", nullptr,
-               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-               ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings |
-               ImGuiWindowFlags_NoBackground);
+               ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar |
+               ImGuiWindowFlags_NoScrollWithMouse);
 
   viewportHovered_ = ImGui::IsWindowHovered();
   const ImVec2 viewportPosition = ImGui::GetWindowPos();
