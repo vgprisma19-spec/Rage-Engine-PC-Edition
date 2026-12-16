@@ -835,9 +835,7 @@ void EditorLayer::renderProjectManager(Scene& scene) {
         for (const auto& manifest : recentProjects_) {
           const std::string label = manifest.parent_path().filename().string() +
                                     "##" + manifest.string();
-          if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openProject(scene, manifest);
-          }
+          if (ImGui::Selectable(label.c_str(), false)) openProject(scene, manifest);
           ImGui::TextDisabled("%s", manifest.parent_path().string().c_str());
         }
       }
@@ -1125,10 +1123,12 @@ void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, float width,
           if (!audio.resume(&audioError)) statusMessage_ = audioError;
         }
       } else {
+        ImGui::BeginDisabled(!audio.isPlaying());
         if (ImGui::Button("PAUSE", {82.0F, 28.0F})) {
           std::string audioError;
           if (!audio.pause(&audioError)) statusMessage_ = audioError;
         }
+        ImGui::EndDisabled();
       }
       ImGui::SameLine();
       if (ImGui::Button("STOP", {82.0F, 28.0F})) {
