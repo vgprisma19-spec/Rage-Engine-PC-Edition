@@ -8,6 +8,7 @@
 #include <assimp/pbrmaterial.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <unordered_map>
 #include <array>
@@ -241,6 +242,153 @@ std::shared_ptr<MeshGeometry> loadObjGeometry(const std::filesystem::path& path)
     geometry->boundsMax = glm::max(geometry->boundsMax, vertex.position);
   }
   return geometry;
+}
+
+std::vector<float> parseVrmlNumberList(const std::string& text) {
+  std::vector<float> values;
+  const char* cursor = text.c_str();
+  const char* end = cursor + text.size();
+  while (cursor < end) {
+    char* parsedEnd = nullptr;
+    const float value = std::strtof(cursor, &parsedEnd);
+    if (parsedEnd != cursor) {
+      if (std::isfinite(value)) values.push_back(value);
+      cursor = parsedEnd;
+    } else {
+      ++cursor;
+    }
+  }
+  return values;
+}
+
+std::optional<std::string> vrmlArrayField(const std::string& source, const std::string& field) {
+  const auto fieldPosition = source.find(field);
+  if (fieldPosition == std::string::npos) return std::nullopt;
+  const auto open = source.find('[', fieldPosition + field.size());
+  if (open == std::string::npos) return std::nullopt;
+  const auto close = source.find(']', open + 1);
+  if (close == std::string::npos) return std::nullopt;
+  return source.substr(open + 1, close - open - 1);
+}
+
+bool importVrml97IntoScene(Scene& scene, const std::filesystem::path& path,
+                           std::string* error) {
+  const SceneSnapshot before = scene.snapshot();
+  try {
+    const auto fileSize = std::filesystem::file_size(path);
+    if (fileSize == 0 || fileSize > 128ULL * 1024ULL * 1024ULL)
+      throw std::runtime_error("VRML file must be between 1 byte and 128 MiB.");
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("Could not open VRML file.");
+    const std::string source((std::istreambuf_iterator<char>(input)),
+                             std::istreambuf_iterator<char>());
+    if (source.find("#VRML") == std::string::npos)
+      throw std::runtime_error("The selected file is not an ASCII VRML97 document.");
+
+    Entity& modelRoot = scene.createEntity(path.stem().string(), EntityKind::Empty);
+    const std::uint64_t rootId = modelRoot.id;
+    std::size_t cursor = 0;
+    std::uint32_t meshNumber = 0;
+    while ((cursor = source.find("IndexedFaceSet", cursor)) != std::string::npos) {
+      const auto open = source.find('{', cursor);
+      if (open == std::string::npos) break;
+      std::size_t close = open + 1;
+      int depth = 1;
+      bool quoted = false;
+      for (; close < source.size() && depth > 0; ++close) {
+        const char ch = source[close];
+        if (ch == '"') quoted = !quoted;
+        if (quoted) continue;
+        if (ch == '{') ++depth;
+        else if (ch == '}') --depth;
+      }
+      if (depth != 0) throw std::runtime_error("VRML IndexedFaceSet has an unterminated node.");
+      const std::string node = source.substr(open + 1, close - open - 2);
+      cursor = close;
+
+      const auto pointText = vrmlArrayField(node, "point");
+      const auto indexText = vrmlArrayField(node, "coordIndex");
+      if (!pointText || !indexText) continue;
+      const auto positions = parseVrmlNumberList(*pointText);
+      const auto indices = parseVrmlNumberList(*indexText);
+      if (positions.size() < 9U || positions.size() % 3U != 0U || indices.size() < 3U) continue;
+
+      auto geometry = std::make_shared<MeshGeometry>();
+      const std::size_t vertexCount = positions.size() / 3U;
+      if (vertexCount > 4'000'000U) throw std::runtime_error("VRML mesh exceeds the 4-million-vertex limit.");
+      geometry->vertices.resize(vertexCount);
+      geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+      geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+      for (std::size_t index = 0; index < vertexCount; ++index) {
+        const glm::vec3 position{positions[index*3],positions[index*3+1],positions[index*3+2]};
+        geometry->vertices[index].position = position;
+        geometry->vertices[index].normal = glm::vec3(0.0F);
+        geometry->vertices[index].texCoord = {
+          position.x * 0.1F, position.z * 0.1F
+        };
+        geometry->boundsMin = glm::min(geometry->boundsMin, position);
+        geometry->boundsMax = glm::max(geometry->boundsMax, position);
+      }
+
+      std::vector<std::uint32_t> polygon;
+      const auto emitPolygon = [&]() {
+        if (polygon.size() < 3U) { polygon.clear(); return; }
+        for (std::size_t corner = 1; corner + 1 < polygon.size(); ++corner) {
+          const std::uint32_t a = polygon[0], b = polygon[corner], c = polygon[corner+1];
+          const glm::vec3 normal = glm::cross(
+            geometry->vertices[b].position - geometry->vertices[a].position,
+            geometry->vertices[c].position - geometry->vertices[a].position);
+          if (glm::dot(normal, normal) < 1.0e-12F) continue;
+          geometry->indices.insert(geometry->indices.end(), {a,b,c});
+          geometry->vertices[a].normal += normal;
+          geometry->vertices[b].normal += normal;
+          geometry->vertices[c].normal += normal;
+        }
+        polygon.clear();
+      };
+      for (const float rawIndex : indices) {
+        const int index = static_cast<int>(std::lround(rawIndex));
+        if (index == -1) {
+          emitPolygon();
+          continue;
+        }
+        if (index < 0 || static_cast<std::size_t>(index) >= vertexCount)
+          throw std::runtime_error("VRML coordIndex references a missing vertex.");
+        polygon.push_back(static_cast<std::uint32_t>(index));
+      }
+      emitPolygon();
+      if (geometry->indices.empty()) continue;
+      for (auto& vertex : geometry->vertices) {
+        const float length = glm::length(vertex.normal);
+        vertex.normal = length > 1.0e-6F ? vertex.normal / length : glm::vec3(0,1,0);
+      }
+
+      Entity& meshEntity = scene.createEntity(
+        "VRML Mesh " + std::to_string(meshNumber++), EntityKind::Mesh);
+      meshEntity.meshRenderer->assetPath = std::filesystem::absolute(path).lexically_normal().string();
+      meshEntity.meshRenderer->geometry = std::move(geometry);
+      if (!scene.setParent(meshEntity.id, rootId, false))
+        throw std::runtime_error("Could not attach VRML mesh to scene root.");
+
+      if (meshEntity.material) {
+        const auto diffuse = node.find("diffuseColor");
+        if (diffuse != std::string::npos) {
+          std::istringstream colorStream(node.substr(diffuse + std::string("diffuseColor").size()));
+          glm::vec3 color;
+          if (colorStream >> color.x >> color.y >> color.z)
+            meshEntity.material->baseColor = {glm::clamp(color, glm::vec3(0.0F), glm::vec3(1.0F)), 1.0F};
+        }
+      }
+    }
+    if (meshNumber == 0) throw std::runtime_error(
+      "VRML97 file contains no IndexedFaceSet triangle geometry supported by this importer.");
+    if (error) error->clear();
+    return true;
+  } catch (const std::exception& exception) {
+    scene.restore(before);
+    if (error) *error = exception.what();
+    return false;
+  }
 }
 
 std::shared_ptr<MeshGeometry> loadAssimpMeshGeometry(
@@ -519,6 +667,14 @@ void Scene::restore(const SceneSnapshot& snapshotValue) {
 }
 
 bool Scene::importModel(const std::filesystem::path& path, std::string* error) {
+  const std::string extension = [&]() {
+    std::string value = path.extension().string();
+    std::transform(value.begin(), value.end(), value.begin(),
+      [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+  }();
+  if (extension == ".wrl" || extension == ".vrml")
+    return importVrml97IntoScene(*this, path, error);
   const SceneSnapshot before = snapshot();
   try {
     if (!std::filesystem::is_regular_file(path)) {
