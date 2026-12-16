@@ -56,6 +56,10 @@ bool segmentVisible(vec3 origin, vec3 target, vec2 originUv, vec2 targetUv) {
 }
 
 void main() {
+  if (ss.traceParameters.w <= 0.0) {
+    outIndirectDiffuse = vec4(0.0);
+    return;
+  }
   vec2 sceneUv = ss.viewportUvTransform.xy + uv * ss.viewportUvTransform.zw;
   float depth = texture(sceneDepth, sceneUv).r;
   if (depth >= 0.999999) {
