@@ -19,6 +19,7 @@ class EditorLayer final {
 public:
   bool initialize();
   void render(Scene& scene, const Camera& camera, AudioSystem& audio);
+  void saveCurrentProject(const Scene& scene);
 
   [[nodiscard]] bool hasOpenProject() const noexcept { return projectLoaded_; }
   [[nodiscard]] bool projectManagerOpen() const noexcept { return projectManagerOpen_; }
