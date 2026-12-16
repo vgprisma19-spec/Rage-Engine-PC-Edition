@@ -52,7 +52,7 @@ private:
   void renderProjectManager(Scene&);
   void renderUiDesigner();
   void renderHierarchy(Scene&, AudioSystem&, ScriptSystem&, float, float);
-  void renderScriptEditor();
+  void renderScriptEditor(Scene&, ScriptSystem&);
   void renderInspector(Scene&, float, float, float);
   void renderViewport(Scene&, const Camera&, float, float, float, float);
   void renderContentBrowser(Scene&, float, float, float, float);
