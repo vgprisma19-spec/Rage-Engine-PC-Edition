@@ -2,6 +2,7 @@
 #include <GLFW/glfw3.h>
 #include <vulkan/vulkan.h>
 #include "render/Camera.hpp"
+#include "render/CloudSettings.hpp"
 #include "render/ShadowSettings.hpp"
 #include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
@@ -24,7 +25,9 @@ public:
  bool drawFrame(GLFWwindow* window, bool framebufferResized, float viewportAspect,
                 const glm::vec4& viewportRect, std::span<const RenderInstance> instances,
                 float exposureEv, const render::ShadowSettings& shadowSettings,
-                const render::ScreenSpaceSettings& screenSpaceSettings);
+                const render::ScreenSpaceSettings& screenSpaceSettings,
+                const render::VolumetricCloudSettings& cloudSettings,
+                float elapsedSeconds);
  void waitIdle()const;void shutdown();
  [[nodiscard]]const std::string& deviceName()const{return deviceName_;}
  [[nodiscard]]const Camera& camera()const{return camera_;}
@@ -94,7 +97,8 @@ private:
  bool refreshShadowDescriptors();
  bool createCommandPool();bool createCommandBuffers();bool createSyncObjects();bool createImGuiDescriptorPool();
  bool initializeImGuiRenderer();void shutdownImGuiRenderer();bool initializeEditorUi(GLFWwindow*);void shutdownEditorUi();
- bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv);
+ bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv,
+                           const render::VolumetricCloudSettings&,float elapsedSeconds);
  bool recreateSwapchain(GLFWwindow*);void cleanupSwapchain();void cleanupDepthResources();void cleanupHdrResources();void cleanupShadowResources();
  bool loadShader(const std::filesystem::path&,std::vector<std::uint32_t>&)const;
  std::uint32_t findMemoryType(std::uint32_t,VkMemoryPropertyFlags)const;VkFormat findDepthFormat()const;VkFormat findHdrFormat()const;
