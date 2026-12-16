@@ -12,7 +12,7 @@ constexpr float kRayleighBetaScale = 1.0e-6F;
 const glm::vec3 kRayleighBeta{5.8F * kRayleighBetaScale,
                                   13.5F * kRayleighBetaScale,
                                   33.1F * kRayleighBetaScale};
-constexpr glm::vec3 kOzoneAbsorption{0.65e-6F, 1.88e-6F, 0.085e-6F};
+const glm::vec3 kOzoneAbsorption{0.65e-6F, 1.88e-6F, 0.085e-6F};
 
 struct DensitySample {
   float rayleigh{0.0F};
