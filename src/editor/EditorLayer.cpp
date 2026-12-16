@@ -502,7 +502,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio)
     selectionInitialized_ = true;
   }
 
-  renderToolbar(scene);
+  renderToolbar(scene, audio);
   renderHierarchy(scene, audio, left, viewportHeight);
   renderInspector(scene, right, viewportHeight, display.x - right);
   renderViewport(scene, camera, left, top, viewportWidth, viewportHeight);
@@ -852,7 +852,7 @@ void EditorLayer::renderProjectManager(Scene& scene) {
   ImGui::End();
 }
 
-void EditorLayer::renderToolbar(Scene& scene) {
+void EditorLayer::renderToolbar(Scene& scene, AudioSystem& audio) {
   const ImVec2 display = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowPos({0.0F, 0.0F});
   ImGui::SetNextWindowSize({display.x, 42.0F});
@@ -872,6 +872,7 @@ void EditorLayer::renderToolbar(Scene& scene) {
   if (ImGui::Button("Project Manager")) {
     saveScene(scene);
     saveProjectSettings();
+    audio.stop();
     projectManagerOpen_ = true;
     projectLoaded_ = false;
   }
