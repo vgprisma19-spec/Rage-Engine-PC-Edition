@@ -2512,6 +2512,9 @@ void VulkanContext::cleanupScreenSpaceResources() {
   }
   screenSpaceFrames_.clear();
 
+  // Destroy Hi-Z descriptors before their source depth sampler and before the
+  // shared render pass that owns their per-mip framebuffers.
+  cleanupDepthPyramidResources();
   if (screenSpaceSampler_ != VK_NULL_HANDLE) {
     vkDestroySampler(device_, screenSpaceSampler_, nullptr);
     screenSpaceSampler_ = VK_NULL_HANDLE;
@@ -2520,7 +2523,6 @@ void VulkanContext::cleanupScreenSpaceResources() {
     vkDestroySampler(device_, depthSampler_, nullptr);
     depthSampler_ = VK_NULL_HANDLE;
   }
-  cleanupDepthPyramidResources();
   if (screenSpaceRenderPass_ != VK_NULL_HANDLE) {
     vkDestroyRenderPass(device_, screenSpaceRenderPass_, nullptr);
     screenSpaceRenderPass_ = VK_NULL_HANDLE;
