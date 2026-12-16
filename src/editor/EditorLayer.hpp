@@ -2,6 +2,7 @@
 
 #include "audio/AudioSystem.hpp"
 #include "render/Camera.hpp"
+#include "render/CloudSettings.hpp"
 #include "render/ShadowSettings.hpp"
 #include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
@@ -35,6 +36,7 @@ public:
   [[nodiscard]] float exposureEv() const { return exposureEv_; }
   [[nodiscard]] const render::ShadowSettings& shadowSettings() const { return shadowSettings_; }
   [[nodiscard]] const render::ScreenSpaceSettings& screenSpaceSettings() const { return screenSpaceSettings_; }
+  [[nodiscard]] const render::VolumetricCloudSettings& cloudSettings() const { return cloudSettings_; }
 
 private:
   enum class GizmoMode { Translate, Rotate, Scale };
@@ -127,6 +129,7 @@ private:
   float exposureEv_{0.0F};
   render::ShadowSettings shadowSettings_{};
   render::ScreenSpaceSettings screenSpaceSettings_{};
+  render::VolumetricCloudSettings cloudSettings_{};
   SceneSnapshot gizmoBeforeSnapshot_;
   SceneSnapshot inspectorBeforeSnapshot_;
   bool inspectorEditActive_{false};
