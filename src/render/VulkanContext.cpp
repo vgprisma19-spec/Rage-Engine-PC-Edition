@@ -2962,6 +2962,29 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
      std::max(1U, scissorBottom - static_cast<std::uint32_t>(scissorY))}
   };
 
+  const float scaleX = static_cast<float>(screenSpaceExtent_.width) /
+                       std::max(framebufferWidth, 1.0F);
+  const float scaleY = static_cast<float>(screenSpaceExtent_.height) /
+                       std::max(framebufferHeight, 1.0F);
+  VkViewport screenSpaceViewport{};
+  screenSpaceViewport.x = viewportX * scaleX;
+  screenSpaceViewport.y = viewportY * scaleY;
+  screenSpaceViewport.width = (viewportRight - viewportX) * scaleX;
+  screenSpaceViewport.height = (viewportBottom - viewportY) * scaleY;
+  screenSpaceViewport.minDepth = 0.0F;
+  screenSpaceViewport.maxDepth = 1.0F;
+  const auto screenScissorX = static_cast<std::int32_t>(std::floor(screenSpaceViewport.x));
+  const auto screenScissorY = static_cast<std::int32_t>(std::floor(screenSpaceViewport.y));
+  const auto screenScissorRight = static_cast<std::int32_t>(
+    std::ceil(screenSpaceViewport.x + screenSpaceViewport.width));
+  const auto screenScissorBottom = static_cast<std::int32_t>(
+    std::ceil(screenSpaceViewport.y + screenSpaceViewport.height));
+  VkRect2D screenSpaceScissor{
+    {screenScissorX, screenScissorY},
+    {static_cast<std::uint32_t>(std::max(1, screenScissorRight - screenScissorX)),
+     static_cast<std::uint32_t>(std::max(1, screenScissorBottom - screenScissorY))}
+  };
+
   const float fallbackAspect = framebufferWidth / std::max(framebufferHeight, 1.0F);
   const glm::mat4 viewProjection = camera_.viewProjection(
     viewportAspect > 0.01F ? viewportAspect : fallbackAspect);
@@ -3039,6 +3062,8 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
     "Opaque Geometry",
     {{"hdrSceneColor", RenderResourceAccess::Write},
      {"sceneDepth", RenderResourceAccess::Write},
+     {"gbufferNormalRoughness", RenderResourceAccess::Write},
+     {"gbufferAlbedoMetallic", RenderResourceAccess::Write},
      {"directionalShadowDepth", RenderResourceAccess::Read}},
     {"Directional Shadow Map"},
     [this, commandBuffer, &visibleInstances, &scenePassActive, &viewport, &viewportScissor,
@@ -3118,14 +3143,98 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
   }
 
   if (!frameGraph.addPass({
+    "Screen-Space Reflections",
+    {{"hdrSceneColor", RenderResourceAccess::Read},
+     {"sceneDepth", RenderResourceAccess::Read},
+     {"gbufferNormalRoughness", RenderResourceAccess::Read},
+     {"gbufferAlbedoMetallic", RenderResourceAccess::Read},
+     {"ssrReflection", RenderResourceAccess::Write}},
+    {"Opaque Geometry"},
+    [this, commandBuffer, imageIndex, &scenePassActive,
+     &screenSpaceViewport, &screenSpaceScissor]() {
+      if (scenePassActive) {
+        vkCmdEndRenderPass(commandBuffer);
+        scenePassActive = false;
+      }
+      if (imageIndex >= ssrTargets_.size() || imageIndex >= screenSpaceFrames_.size()) return false;
+      VkClearValue clear{};
+      clear.color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+      VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+      info.renderPass = screenSpaceRenderPass_;
+      info.framebuffer = ssrTargets_[imageIndex].framebuffer;
+      info.renderArea.offset = {0, 0};
+      info.renderArea.extent = screenSpaceExtent_;
+      info.clearValueCount = 1;
+      info.pClearValues = &clear;
+      vkCmdBeginRenderPass(commandBuffer, &info, VK_SUBPASS_CONTENTS_INLINE);
+      vkCmdSetViewport(commandBuffer, 0, 1, &screenSpaceViewport);
+      vkCmdSetScissor(commandBuffer, 0, 1, &screenSpaceScissor);
+      vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, ssrPipeline_);
+      const VkDescriptorSet descriptor = screenSpaceFrames_[imageIndex].descriptorSet;
+      vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              screenSpacePipelineLayout_, 0, 1, &descriptor, 0, nullptr);
+      vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+      vkCmdEndRenderPass(commandBuffer);
+      return true;
+    }
+  })) {
+    std::cerr << "Could not add screen-space reflection pass to the render graph.\\n";
+    return false;
+  }
+
+  if (!frameGraph.addPass({
+    "Screen-Space Global Illumination",
+    {{"hdrSceneColor", RenderResourceAccess::Read},
+     {"sceneDepth", RenderResourceAccess::Read},
+     {"gbufferNormalRoughness", RenderResourceAccess::Read},
+     {"gbufferAlbedoMetallic", RenderResourceAccess::Read},
+     {"ssgiIndirectDiffuse", RenderResourceAccess::Write}},
+    {"Opaque Geometry"},
+    [this, commandBuffer, imageIndex, &scenePassActive,
+     &screenSpaceViewport, &screenSpaceScissor]() {
+      if (scenePassActive) {
+        vkCmdEndRenderPass(commandBuffer);
+        scenePassActive = false;
+      }
+      if (imageIndex >= ssgiTargets_.size() || imageIndex >= screenSpaceFrames_.size()) return false;
+      VkClearValue clear{};
+      clear.color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+      VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+      info.renderPass = screenSpaceRenderPass_;
+      info.framebuffer = ssgiTargets_[imageIndex].framebuffer;
+      info.renderArea.offset = {0, 0};
+      info.renderArea.extent = screenSpaceExtent_;
+      info.clearValueCount = 1;
+      info.pClearValues = &clear;
+      vkCmdBeginRenderPass(commandBuffer, &info, VK_SUBPASS_CONTENTS_INLINE);
+      vkCmdSetViewport(commandBuffer, 0, 1, &screenSpaceViewport);
+      vkCmdSetScissor(commandBuffer, 0, 1, &screenSpaceScissor);
+      vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, ssgiPipeline_);
+      const VkDescriptorSet descriptor = screenSpaceFrames_[imageIndex].descriptorSet;
+      vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                              screenSpacePipelineLayout_, 0, 1, &descriptor, 0, nullptr);
+      vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+      vkCmdEndRenderPass(commandBuffer);
+      return true;
+    }
+  })) {
+    std::cerr << "Could not add screen-space global illumination pass to the render graph.\\n";
+    return false;
+  }
+
+  if (!frameGraph.addPass({
     "ACES Tone Mapping",
     {{"hdrSceneColor", RenderResourceAccess::Read},
+     {"ssrReflection", RenderResourceAccess::Read},
+     {"ssgiIndirectDiffuse", RenderResourceAccess::Read},
      {"presentColor", RenderResourceAccess::Write}},
-    {"Opaque Geometry"},
+    {"Screen-Space Reflections", "Screen-Space Global Illumination"},
     [this, commandBuffer, imageIndex, &viewport, &viewportScissor,
      &scenePassActive, &presentationPassActive, exposureEv]() {
-      vkCmdEndRenderPass(commandBuffer);
-      scenePassActive = false;
+      if (scenePassActive) {
+        vkCmdEndRenderPass(commandBuffer);
+        scenePassActive = false;
+      }
       VkClearValue clear{};
       clear.color = {{0.012F, 0.016F, 0.026F, 1.0F}};
       VkRenderPassBeginInfo presentInfo{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -3213,7 +3322,8 @@ void VulkanContext::updateCamera(GLFWwindow* window, float deltaSeconds,
 bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
                               float viewportAspect, const glm::vec4& viewportRect,
                               std::span<const RenderInstance> instances, float exposureEv,
-                              const render::ShadowSettings& shadowSettings) {
+                              const render::ShadowSettings& shadowSettings,
+                              const render::ScreenSpaceSettings& screenSpaceSettings) {
   if (!initialized_) return false;
   shadowSettings_.maxDistance = render::sanitizeShadowDistance(shadowSettings.maxDistance);
   shadowSettings_.splitLambda = render::sanitizeShadowSplitLambda(shadowSettings.splitLambda);
@@ -3221,6 +3331,7 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
   shadowSettings_.depthBias = render::sanitizeShadowDepthBias(shadowSettings.depthBias);
   shadowSettings_.normalBias = render::sanitizeShadowNormalBias(shadowSettings.normalBias);
   shadowSettings_.debugCascadeColors = shadowSettings.debugCascadeColors;
+  screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings);
 
   glm::vec3 lightDirection = instances.empty()
     ? glm::vec3(-0.4F, -1.0F, -0.3F)
@@ -3371,6 +3482,7 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
   if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR) {
     return checkVk(acquireResult, "vkAcquireNextImageKHR");
   }
+  if (!updateScreenSpaceResources(imageIndex, viewportRect, screenSpaceSettings_)) return false;
 
   if (!checkVk(vkResetFences(device_, 1, &inFlightFences_[currentFrame_]), "vkResetFences")) return false;
   if (!checkVk(vkResetCommandBuffer(commandBuffers_[currentFrame_], 0), "vkResetCommandBuffer")) return false;
