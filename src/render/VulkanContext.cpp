@@ -2437,7 +2437,7 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
     ? previousViewProjection_ : screenViewProjection;
   data.temporalSettings = {
     historyCanBeUsed ? 1.0F : 0.0F,
-    0.88F,
+    safeSettings.indirectHistoryWeight,
     0.003F,
     0.82F
   };
