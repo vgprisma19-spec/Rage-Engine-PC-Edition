@@ -2123,8 +2123,11 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
   const float aspect = width / std::max(height, 1.0F);
   const glm::mat4 viewProjection = camera_.viewProjection(aspect);
   ScreenSpaceUniformData data;
-  data.inverseViewProjection = glm::inverse(viewProjection);
-  data.viewProjection = viewProjection;
+  const float viewportAspect = viewportRect.z > 1.0F && viewportRect.w > 1.0F
+    ? viewportRect.z / viewportRect.w : aspect;
+  const glm::mat4 screenViewProjection = camera_.viewProjection(viewportAspect);
+  data.inverseViewProjection = glm::inverse(screenViewProjection);
+  data.viewProjection = screenViewProjection;
   data.cameraPosition = glm::vec4(camera_.position(), 1.0F);
   data.viewportUvTransform = {
     std::clamp(viewportRect.x / std::max(width, 1.0F), 0.0F, 1.0F),
@@ -2138,7 +2141,7 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
     safeSettings.reflectionsEnabled ? safeSettings.reflectionMaxDistance : 0.0F,
     safeSettings.reflectionThickness,
     safeSettings.indirectRadiusPixels,
-    safeSettings.indirectLightingEnabled ? safeSettings.indirectStrength : 0.0F
+    safeSettings.indirectLightingEnabled ? 1.0F : 0.0F
   };
 
   auto& frame = screenSpaceFrames_[imageIndex];
@@ -3558,25 +3561,24 @@ void VulkanContext::cleanupDepthResources() {
 }
 
 void VulkanContext::cleanupHdrResources() {
-  if (toneMapDescriptorPool_ != VK_NULL_HANDLE) {
-    vkDestroyDescriptorPool(device_, toneMapDescriptorPool_, nullptr);
-    toneMapDescriptorPool_ = VK_NULL_HANDLE;
-  }
-  toneMapDescriptorSets_.clear();
-  if (toneMapDescriptorSetLayout_ != VK_NULL_HANDLE) {
-    vkDestroyDescriptorSetLayout(device_, toneMapDescriptorSetLayout_, nullptr);
-    toneMapDescriptorSetLayout_ = VK_NULL_HANDLE;
-  }
   if (hdrSampler_ != VK_NULL_HANDLE) {
     vkDestroySampler(device_, hdrSampler_, nullptr);
     hdrSampler_ = VK_NULL_HANDLE;
   }
-  for (const auto view : hdrImageViews_) if (view != VK_NULL_HANDLE) vkDestroyImageView(device_, view, nullptr);
-  hdrImageViews_.clear();
-  for (const auto image : hdrImages_) if (image != VK_NULL_HANDLE) vkDestroyImage(device_, image, nullptr);
-  hdrImages_.clear();
-  for (const auto memory : hdrImageMemories_) if (memory != VK_NULL_HANDLE) vkFreeMemory(device_, memory, nullptr);
-  hdrImageMemories_.clear();
+  const auto destroyImages = [this](
+      std::vector<VkImageView>& views,
+      std::vector<VkImage>& images,
+      std::vector<VkDeviceMemory>& memories) {
+    for (const auto view : views) if (view != VK_NULL_HANDLE) vkDestroyImageView(device_, view, nullptr);
+    views.clear();
+    for (const auto image : images) if (image != VK_NULL_HANDLE) vkDestroyImage(device_, image, nullptr);
+    images.clear();
+    for (const auto memory : memories) if (memory != VK_NULL_HANDLE) vkFreeMemory(device_, memory, nullptr);
+    memories.clear();
+  };
+  destroyImages(gbufferNormalViews_, gbufferNormalImages_, gbufferNormalMemories_);
+  destroyImages(gbufferAlbedoViews_, gbufferAlbedoImages_, gbufferAlbedoMemories_);
+  destroyImages(hdrImageViews_, hdrImages_, hdrImageMemories_);
   hdrFormat_ = VK_FORMAT_UNDEFINED;
 }
 
@@ -3634,6 +3636,18 @@ void VulkanContext::cleanupSwapchain() {
   if (toneMapPipeline_ != VK_NULL_HANDLE) { vkDestroyPipeline(device_, toneMapPipeline_, nullptr); toneMapPipeline_ = VK_NULL_HANDLE; }
   if (toneMapPipelineLayout_ != VK_NULL_HANDLE) { vkDestroyPipelineLayout(device_, toneMapPipelineLayout_, nullptr); toneMapPipelineLayout_ = VK_NULL_HANDLE; }
 
+  // Descriptor pools are destroyed before the images they reference. Screen-space
+  // descriptors also point at the shared G-buffer, depth and environment resources.
+  if (toneMapDescriptorPool_ != VK_NULL_HANDLE) {
+    vkDestroyDescriptorPool(device_, toneMapDescriptorPool_, nullptr);
+    toneMapDescriptorPool_ = VK_NULL_HANDLE;
+  }
+  toneMapDescriptorSets_.clear();
+  if (toneMapDescriptorSetLayout_ != VK_NULL_HANDLE) {
+    vkDestroyDescriptorSetLayout(device_, toneMapDescriptorSetLayout_, nullptr);
+    toneMapDescriptorSetLayout_ = VK_NULL_HANDLE;
+  }
+  cleanupScreenSpaceResources();
   cleanupDepthResources();
   cleanupHdrResources();
 
@@ -3706,9 +3720,9 @@ void VulkanContext::shutdown() {
     shutdownEditorUi();
     destroyImportedMeshBuffers();
     destroyAllDrawUniformResources();
+    cleanupSwapchain();
     destroyMaterialTextures();
     destroyIblTextures();
-    cleanupSwapchain();
     cleanupShadowResources();
 
     if (vertexBuffer_ != VK_NULL_HANDLE) vkDestroyBuffer(device_, vertexBuffer_, nullptr);
