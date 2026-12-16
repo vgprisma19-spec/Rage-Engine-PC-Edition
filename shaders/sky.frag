@@ -9,6 +9,7 @@ layout(set = 0, binding = 0, std140) uniform SkyLightingData {
   vec4 emissiveData;
   vec4 lightDirectionIntensity;
   vec4 lightColor;
+  vec4 cameraPosition;
 } lightData;
 layout(set = 0, binding = 7) uniform samplerCube environmentMap;
 
@@ -18,6 +19,7 @@ layout(push_constant) uniform SkyPushConstants {
   vec4 cloudSettings; // enabled, coverage, density, base altitude
   vec4 cloudMotion;   // thickness, wind x, wind z, detail scale
   vec4 cloudLighting; // view steps, light steps, silver lining, time
+  vec4 cloudExtra; // ambient multiplier
 } sky;
 
 float hash31(vec3 p) {
@@ -138,7 +140,7 @@ vec3 integrateVolumetricCloud(vec3 origin, vec3 rayDirection, vec3 skyRadiance,
   vec3 cloudRadiance = vec3(0.0);
   float sunCosine = clamp(dot(rayDirection, sunDirection), -1.0, 1.0);
   float phase = 0.65 + 0.35 * pow(max(sunCosine, 0.0), 5.0);
-  float ambientScale = sky.cloudLighting.z;
+  float ambientScale = max(sky.cloudExtra.x, 0.0);
 
   for (int i=0; i<56; ++i) {
     if (i >= viewSteps || t > endDistance || transmittance < 0.015) break;
@@ -183,7 +185,7 @@ void main() {
   vec4 farPoint = sky.inverseViewProjection * vec4(ndc, 1.0, 1.0);
   const float farW = abs(farPoint.w) < 1.0e-6
     ? (farPoint.w < 0.0 ? -1.0e-6 : 1.0e-6) : farPoint.w;
-  const vec3 cameraPosition = sky.cameraPosition.xyz;
+  const vec3 cameraPosition = lightData.cameraPosition.xyz;
   const vec3 rayDirection = normalize(farPoint.xyz / farW - cameraPosition);
   const vec3 skyRadiance = max(textureLod(environmentMap, rayDirection, 0.0).rgb, vec3(0.0));
   const vec3 sunDirection = normalize(-lightData.lightDirectionIntensity.xyz);
