@@ -2,6 +2,7 @@
 #include "scene/PrimitiveMeshes.hpp"
 
 #include <imgui.h>
+#include <GLFW/glfw3.h>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -484,6 +485,11 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio,
   }
 
   if (!io.WantCaptureKeyboard && !io.WantTextInput && io.KeyCtrl) {
+    if (ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+      saveScene(scene);
+      saveProjectSettings();
+      saveUiCanvas();
+    }
     const bool undoPressed = ImGui::IsKeyPressed(ImGuiKey_Z, false) && !io.KeyShift;
     const bool redoPressed = ImGui::IsKeyPressed(ImGuiKey_Y, false) ||
                              (ImGui::IsKeyPressed(ImGuiKey_Z, false) && io.KeyShift);
@@ -946,7 +952,7 @@ void EditorLayer::renderToolbar(Scene& scene, AudioSystem& audio) {
       ImGui::Separator();
       if (ImGui::MenuItem("Exit")) {
         // Close the application through GLFW; Engine performs the normal save path.
-        if (GLFWwindow* window = static_cast<GLFWwindow*>(ImGui::GetIO().BackendPlatformUserData))
+        if (GLFWwindow* window = glfwGetCurrentContext())
           glfwSetWindowShouldClose(window, GLFW_TRUE);
       }
       ImGui::EndMenu();
