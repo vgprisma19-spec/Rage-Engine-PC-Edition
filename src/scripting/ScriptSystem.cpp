@@ -183,6 +183,7 @@ void restrictLuaLibraries(lua_State* state) {
 ScriptSystem::~ScriptSystem() {
   for (auto& [entityId, entry] : scripts_) {
     (void)entityId;
+    if (entry.lua && entry.context) executeLuaCallback(entry, "on_destroy", 0.0F, entry.context->scene);
     closeLua(entry);
     if (entry.native) {
       try { entry.native->onDestroy(); } catch (...) {}
@@ -264,12 +265,15 @@ bool ScriptSystem::loadLua(std::uint64_t entityId, const std::filesystem::path& 
   }
   candidate.status.running = true;
   candidate.status.enabled = true;
+  candidate.componentEnabled = true;
   std::error_code timeError;
   candidate.lastWriteTime = std::filesystem::last_write_time(path, timeError);
   candidate.hasTimestamp = !timeError;
 
   const auto previous = scripts_.find(entityId);
   if (previous != scripts_.end()) {
+    if (previous->second.lua && previous->second.context)
+      executeLuaCallback(previous->second, "on_destroy", 0.0F, previous->second.context->scene);
     closeLua(previous->second);
     if (previous->second.native) {
       try { previous->second.native->onDestroy(); } catch (...) {}
@@ -293,6 +297,7 @@ bool ScriptSystem::reloadLua(std::uint64_t entityId, Scene& scene, std::string* 
 bool ScriptSystem::setEnabled(std::uint64_t entityId, bool enabled) {
   const auto found = scripts_.find(entityId);
   if (found == scripts_.end()) return false;
+  found->second.componentEnabled = enabled;
   found->second.status.enabled = enabled;
   if (enabled) found->second.status.lastError.clear();
   return true;
@@ -301,6 +306,8 @@ bool ScriptSystem::setEnabled(std::uint64_t entityId, bool enabled) {
 bool ScriptSystem::detach(std::uint64_t entityId) {
   const auto found = scripts_.find(entityId);
   if (found == scripts_.end()) return false;
+  if (found->second.lua && found->second.context)
+    executeLuaCallback(found->second, "on_destroy", 0.0F, found->second.context->scene);
   closeLua(found->second);
   if (found->second.native) {
     try { found->second.native->onDestroy(); } catch (...) {}
@@ -329,17 +336,24 @@ void ScriptSystem::synchronize(Scene& scene) {
       found->second.status.assetPath != std::filesystem::absolute(path).lexically_normal().string();
     const bool changedOnDisk = found != scripts_.end() && !timeError &&
       found->second.hasTimestamp && timestamp != found->second.lastWriteTime;
-    if (pathChanged || changedOnDisk) {
+    const bool fileAppeared = found != scripts_.end() && !found->second.hasTimestamp && !timeError;
+    if (pathChanged || changedOnDisk || fileAppeared) {
       std::string error;
       if (!loadLua(entity.id, path, scene, &error)) {
         auto& entry = scripts_[entity.id];
         entry.status.entityId = entity.id;
         entry.status.name = path.stem().string();
         entry.status.assetPath = std::filesystem::absolute(path).lexically_normal().string();
+        entry.componentEnabled = entity.script->enabled;
+        entry.lastWriteTime = timestamp;
+        entry.hasTimestamp = !timeError;
         setError(entry, error);
       }
     }
-    setEnabled(entity.id, entity.script->enabled);
+    if (const auto current = scripts_.find(entity.id); current != scripts_.end() &&
+        current->second.componentEnabled != entity.script->enabled) {
+      setEnabled(entity.id, entity.script->enabled);
+    }
   }
 }
 
