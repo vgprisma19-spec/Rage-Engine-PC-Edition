@@ -6,7 +6,7 @@ This milestone expands the 0.20 desktop editor foundations. It is intentionally 
 
 RAGE now uses Assimp 6.0.6 as its main scene/model importer. The Content Browser's 3D import dialog includes:
 
-- glTF 2.0 and GLB
+- glTF 2.0 and GLB 2.0
 - FBX
 - USD, USDA, USDC and USDZ (Assimp's TinyUSDZ importer)
 - OBJ with MTL material references
@@ -20,7 +20,7 @@ Import creates an Empty model root and a hierarchy of source nodes, preserving l
 
 Assimp's VRML importer in this version invokes a separate MeshLab clone-and-patch step at configure time, which failed in the Windows CI environment. The build therefore disables that optional Assimp path while keeping Assimp's independent X3D importer enabled.
 
-RAGE supplies a built-in ASCII VRML97 / X3D Classic reader for IndexedFaceSet coordinate arrays and polygon index lists. It triangulates polygon fans, generates averaged vertex normals and reconstructs those meshes when a saved scene is reopened. This is a useful geometry importer, not a complete VRML scene-graph implementation: arbitrary VRML nodes, sensors, scripts, interpolators, texture transforms and all primitive-node semantics are not fully imported. X3D XML is handled through Assimp; the `.x3dv` Classic encoding also uses the built-in IndexedFaceSet reader.
+RAGE supplies a built-in ASCII VRML97 / X3D Classic reader for IndexedFaceSet coordinate arrays and polygon index lists in `.wrl`, `.vrml` and `.x3dv` inputs. It triangulates polygon fans, generates averaged vertex normals and reconstructs those meshes when a saved scene is reopened. This is a useful geometry importer, not a complete VRML scene-graph implementation: arbitrary VRML nodes, sensors, scripts, interpolators, texture transforms and all primitive-node semantics are not fully imported. X3D XML is handled through Assimp; the `.x3dv` Classic encoding also uses the built-in IndexedFaceSet reader.
 
 ### Import boundaries
 
@@ -63,7 +63,7 @@ The runtime removes Lua's `io`, `os`, `package`, `debug`, `coroutine`, `dofile`,
 ## Automated tests
 
 The Windows x64 CTest suite now includes:
-- OBJ, glTF and VRML97 import followed by RAGE scene save/reload;
+- OBJ, glTF 2.0, GLB 2.0, VRML97 and X3D Classic import followed by RAGE scene save/reload;
 - cloud settings range/default/quality sanitization;
 - Lua entity lifecycle, transformation API, enable/disable and restricted library checks;
 - the existing scene, primitive, render graph, atmosphere, IBL, camera, shadow and engine foundation tests.
