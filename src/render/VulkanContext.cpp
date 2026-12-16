@@ -10,6 +10,7 @@
 #include "render/ViewFrustum.hpp"
 #include "render/EnvironmentMap.hpp"
 #include "render/PhysicalAtmosphere.hpp"
+#include "render/ScreenSpaceSettings.hpp"
 
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>
@@ -110,13 +111,29 @@ static_assert(sizeof(TransformPushConstants) == 64,
 struct alignas(16) ToneMapPushConstants {
   std::int32_t swapchainIsSrgb{1};
   float exposureMultiplier{1.0F};
-  std::array<float, 2> padding{};
+  float ssgiStrength{0.45F};
+  float ssrStrength{1.0F};
   glm::vec4 viewportUvTransform{0.0F, 0.0F, 1.0F, 1.0F};
 };
 static_assert(sizeof(ToneMapPushConstants) == 32,
               "Tone-mapping push constants must match the fragment shader.");
 static_assert(offsetof(ToneMapPushConstants, viewportUvTransform) == 16,
               "Tone-map viewport UV transform must keep std430 vec4 alignment.");
+
+struct alignas(16) ScreenSpaceUniformData {
+  glm::mat4 inverseViewProjection{1.0F};
+  glm::mat4 viewProjection{1.0F};
+  glm::vec4 cameraPosition{0.0F};
+  glm::vec4 viewportUvTransform{0.0F, 0.0F, 1.0F, 1.0F};
+  glm::vec4 screenInfo{1.0F, 1.0F, 1.0F, 1.0F};
+  glm::vec4 traceParameters{80.0F, 0.14F, 48.0F, 0.45F};
+};
+static_assert(sizeof(ScreenSpaceUniformData) == 192,
+              "Screen-space uniform block must match SSR/SSGI std140 layout.");
+static_assert(offsetof(ScreenSpaceUniformData, viewportUvTransform) == 144 &&
+              offsetof(ScreenSpaceUniformData, screenInfo) == 160 &&
+              offsetof(ScreenSpaceUniformData, traceParameters) == 176,
+              "Screen-space uniform fields must match shader std140 offsets.");
 
 struct alignas(16) DrawUniformData {
   glm::mat4 model{1.0F};
@@ -354,11 +371,12 @@ bool VulkanContext::initialize(GLFWwindow* window) {
   if (!createSwapchain(window) || !createImageViews() || !createDepthResources() ||
       !createHdrResources() || !createRenderPass() || !createFramebuffers() ||
       !createSceneFramebuffers() || !createGraphicsPipeline() || !createSkyPipeline() ||
-      !createToneMappingResources() || !createToneMappingPipeline() ||
       !createShadowResources() || !createShadowRenderPass() ||
       !createShadowFramebuffer() || !createShadowPipeline() ||
       !createCommandPool() || !createDefaultMaterialTextures() ||
-      !createDefaultIblResources() || !createGeometryBuffers() || !createCommandBuffers() ||
+      !createDefaultIblResources() || !createScreenSpaceResources() ||
+      !createToneMappingResources() || !createToneMappingPipeline() ||
+      !createGeometryBuffers() || !createCommandBuffers() ||
       !createImGuiDescriptorPool() || !createSyncObjects() || !initializeEditorUi(window)) {
     return false;
   }
@@ -1694,7 +1712,7 @@ bool VulkanContext::createDepthResources() {
     imageInfo.format = depthFormat_;
     imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    imageInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
@@ -1762,6 +1780,50 @@ bool VulkanContext::createHdrResources() {
     if (!checkVk(vkBindImageMemory(device_, hdrImages_[i], hdrImageMemories_[i], 0), "vkBindImageMemory(HDR)")) return false;
     if (!createImageView(hdrImages_[i], hdrFormat_, VK_IMAGE_ASPECT_COLOR_BIT, hdrImageViews_[i])) return false;
   }
+  const auto createGBufferTargets = [this, count](
+      std::vector<VkImage>& images, std::vector<VkDeviceMemory>& memories,
+      std::vector<VkImageView>& views, const char* label) -> bool {
+    images.assign(count, VK_NULL_HANDLE);
+    memories.assign(count, VK_NULL_HANDLE);
+    views.assign(count, VK_NULL_HANDLE);
+    for (std::size_t i = 0; i < count; ++i) {
+      VkImageCreateInfo imageInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+      imageInfo.imageType = VK_IMAGE_TYPE_2D;
+      imageInfo.extent = {swapchainExtent_.width, swapchainExtent_.height, 1};
+      imageInfo.mipLevels = 1;
+      imageInfo.arrayLayers = 1;
+      imageInfo.format = hdrFormat_;
+      imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+      imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+      imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+      imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+      imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+      if (!checkVk(vkCreateImage(device_, &imageInfo, nullptr, &images[i]), label)) return false;
+
+      VkMemoryRequirements requirements{};
+      vkGetImageMemoryRequirements(device_, images[i], &requirements);
+      VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+      allocation.allocationSize = requirements.size;
+      try {
+        allocation.memoryTypeIndex = findMemoryType(
+          requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+      } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return false;
+      }
+      if (!checkVk(vkAllocateMemory(device_, &allocation, nullptr, &memories[i]), label) ||
+          !checkVk(vkBindImageMemory(device_, images[i], memories[i], 0), label) ||
+          !createImageView(images[i], hdrFormat_, VK_IMAGE_ASPECT_COLOR_BIT, views[i])) {
+        return false;
+      }
+    }
+    return true;
+  };
+  if (!createGBufferTargets(gbufferNormalImages_, gbufferNormalMemories_,
+                            gbufferNormalViews_, "create normal/roughness G-buffer") ||
+      !createGBufferTargets(gbufferAlbedoImages_, gbufferAlbedoMemories_,
+                            gbufferAlbedoViews_, "create albedo/metallic G-buffer")) return false;
+
   VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   sampler.magFilter = VK_FILTER_LINEAR; sampler.minFilter = VK_FILTER_LINEAR;
   sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
@@ -2017,35 +2079,68 @@ bool VulkanContext::createShadowPipeline() {
 }
 
 bool VulkanContext::createRenderPass() {
-  std::array<VkAttachmentDescription, 2> sceneAttachments{};
-  sceneAttachments[0].format = hdrFormat_; sceneAttachments[0].samples = VK_SAMPLE_COUNT_1_BIT;
-  sceneAttachments[0].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; sceneAttachments[0].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-  sceneAttachments[0].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; sceneAttachments[0].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  sceneAttachments[0].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  sceneAttachments[0].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-  sceneAttachments[1].format = depthFormat_; sceneAttachments[1].samples = VK_SAMPLE_COUNT_1_BIT;
-  sceneAttachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; sceneAttachments[1].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  sceneAttachments[1].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; sceneAttachments[1].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-  sceneAttachments[1].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-  sceneAttachments[1].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
-  VkAttachmentReference colorRef{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
-  VkAttachmentReference depthRef{1, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
-  VkSubpassDescription sceneSubpass{}; sceneSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-  sceneSubpass.colorAttachmentCount = 1; sceneSubpass.pColorAttachments = &colorRef; sceneSubpass.pDepthStencilAttachment = &depthRef;
+  std::array<VkAttachmentDescription, 4> sceneAttachments{};
+  for (std::uint32_t attachment = 0; attachment < 3U; ++attachment) {
+    sceneAttachments[attachment].format = hdrFormat_;
+    sceneAttachments[attachment].samples = VK_SAMPLE_COUNT_1_BIT;
+    sceneAttachments[attachment].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    sceneAttachments[attachment].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    sceneAttachments[attachment].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+    sceneAttachments[attachment].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    sceneAttachments[attachment].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    sceneAttachments[attachment].finalLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  }
+  sceneAttachments[3].format = depthFormat_;
+  sceneAttachments[3].samples = VK_SAMPLE_COUNT_1_BIT;
+  sceneAttachments[3].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+  sceneAttachments[3].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+  sceneAttachments[3].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+  sceneAttachments[3].stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+  sceneAttachments[3].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+  sceneAttachments[3].finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+
+  const std::array<VkAttachmentReference, 3> colorRefs{{
+    {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+    {1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL},
+    {2, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL}
+  }};
+  VkAttachmentReference depthRef{3, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+  VkSubpassDescription sceneSubpass{};
+  sceneSubpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+  sceneSubpass.colorAttachmentCount = static_cast<std::uint32_t>(colorRefs.size());
+  sceneSubpass.pColorAttachments = colorRefs.data();
+  sceneSubpass.pDepthStencilAttachment = &depthRef;
+
   std::array<VkSubpassDependency, 2> sceneDeps{};
-  sceneDeps[0].srcSubpass = VK_SUBPASS_EXTERNAL; sceneDeps[0].dstSubpass = 0;
-  sceneDeps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-  sceneDeps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
-  sceneDeps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
-  sceneDeps[1].srcSubpass = 0; sceneDeps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
-  sceneDeps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+  sceneDeps[0].srcSubpass = VK_SUBPASS_EXTERNAL;
+  sceneDeps[0].dstSubpass = 0;
+  sceneDeps[0].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                              VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+  sceneDeps[0].dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                              VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+  sceneDeps[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  sceneDeps[0].dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+
+  sceneDeps[1].srcSubpass = 0;
+  sceneDeps[1].dstSubpass = VK_SUBPASS_EXTERNAL;
+  sceneDeps[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                              VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
   sceneDeps[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-  sceneDeps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT; sceneDeps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+  sceneDeps[1].srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                               VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+  sceneDeps[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+
   VkRenderPassCreateInfo sceneInfo{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-  sceneInfo.attachmentCount = static_cast<std::uint32_t>(sceneAttachments.size()); sceneInfo.pAttachments = sceneAttachments.data();
-  sceneInfo.subpassCount = 1; sceneInfo.pSubpasses = &sceneSubpass;
-  sceneInfo.dependencyCount = static_cast<std::uint32_t>(sceneDeps.size()); sceneInfo.pDependencies = sceneDeps.data();
-  if (!checkVk(vkCreateRenderPass(device_, &sceneInfo, nullptr, &sceneRenderPass_), "vkCreateRenderPass(HDR scene)")) return false;
+  sceneInfo.attachmentCount = static_cast<std::uint32_t>(sceneAttachments.size());
+  sceneInfo.pAttachments = sceneAttachments.data();
+  sceneInfo.subpassCount = 1;
+  sceneInfo.pSubpasses = &sceneSubpass;
+  sceneInfo.dependencyCount = static_cast<std::uint32_t>(sceneDeps.size());
+  sceneInfo.pDependencies = sceneDeps.data();
+  if (!checkVk(vkCreateRenderPass(device_, &sceneInfo, nullptr, &sceneRenderPass_),
+               "vkCreateRenderPass(HDR scene + G-buffer)")) return false;
 
   VkAttachmentDescription presentAttachment{};
   presentAttachment.format = swapchainImageFormat_; presentAttachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -2180,14 +2275,16 @@ bool VulkanContext::createGraphicsPipeline() {
   depthStencil.depthBoundsTestEnable = VK_FALSE;
   depthStencil.stencilTestEnable = VK_FALSE;
 
-  VkPipelineColorBlendAttachmentState blendAttachment{};
-  blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                   VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-  blendAttachment.blendEnable = VK_FALSE;
+  std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments{};
+  for (auto& attachment : blendAttachments) {
+    attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    attachment.blendEnable = VK_FALSE;
+  }
   VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
   blending.logicOpEnable = VK_FALSE;
-  blending.attachmentCount = 1;
-  blending.pAttachments = &blendAttachment;
+  blending.attachmentCount = static_cast<std::uint32_t>(blendAttachments.size());
+  blending.pAttachments = blendAttachments.data();
 
   const std::array dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
   VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
@@ -2284,13 +2381,16 @@ bool VulkanContext::createSkyPipeline() {
   depthStencil.depthTestEnable = VK_FALSE;
   depthStencil.depthWriteEnable = VK_FALSE;
 
-  VkPipelineColorBlendAttachmentState blendAttachment{};
-  blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
-                                   VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  std::array<VkPipelineColorBlendAttachmentState, 3> blendAttachments{};
+  blendAttachments[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                       VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  for (std::size_t i = 1; i < blendAttachments.size(); ++i) {
+    blendAttachments[i].colorWriteMask = 0;
+  }
   VkPipelineColorBlendStateCreateInfo blending{
     VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-  blending.attachmentCount = 1;
-  blending.pAttachments = &blendAttachment;
+  blending.attachmentCount = static_cast<std::uint32_t>(blendAttachments.size());
+  blending.pAttachments = blendAttachments.data();
 
   const std::array dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
   VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
@@ -2350,7 +2450,8 @@ bool VulkanContext::createFramebuffers() {
 bool VulkanContext::createSceneFramebuffers() {
   sceneFramebuffers_.resize(hdrImageViews_.size(), VK_NULL_HANDLE);
   for (std::size_t i = 0; i < hdrImageViews_.size(); ++i) {
-    const std::array attachments{hdrImageViews_[i], depthImageViews_[i]};
+    const std::array attachments{hdrImageViews_[i], gbufferNormalViews_[i],
+                                 gbufferAlbedoViews_[i], depthImageViews_[i]};
     VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     info.renderPass = sceneRenderPass_; info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
     info.pAttachments = attachments.data(); info.width = swapchainExtent_.width;
@@ -2506,15 +2607,17 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
     {"Directional Shadow Map"},
     [this, commandBuffer, &visibleInstances, &scenePassActive, &viewport, &viewportScissor,
      viewProjection, vertexOffset, imageIndex]() {
-      VkClearValue sceneClear[2]{};
+      VkClearValue sceneClear[4]{};
       sceneClear[0].color = {{0.025F, 0.035F, 0.060F, 1.0F}};
-      sceneClear[1].depthStencil = {1.0F, 0};
+      sceneClear[1].color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+      sceneClear[2].color = {{0.0F, 0.0F, 0.0F, 0.0F}};
+      sceneClear[3].depthStencil = {1.0F, 0};
       VkRenderPassBeginInfo sceneInfo{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
       sceneInfo.renderPass = sceneRenderPass_;
       sceneInfo.framebuffer = sceneFramebuffers_[imageIndex];
       sceneInfo.renderArea.offset = {0, 0};
       sceneInfo.renderArea.extent = swapchainExtent_;
-      sceneInfo.clearValueCount = 2;
+      sceneInfo.clearValueCount = 4;
       sceneInfo.pClearValues = sceneClear;
       vkCmdBeginRenderPass(commandBuffer, &sceneInfo, VK_SUBPASS_CONTENTS_INLINE);
       scenePassActive = true;
