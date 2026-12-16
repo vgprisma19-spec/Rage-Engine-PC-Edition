@@ -93,6 +93,11 @@ private:
   std::string scriptEditorStatus_;
   bool scriptEditorVisible_{false};
   bool uiDesignerVisible_{false};
+  bool uiDesignerDragging_{false};
+  bool uiGridSnap_{true};
+  bool uiPreviewInteraction_{false};
+  float uiGridSize_{10.0F};
+  glm::vec2 uiDragOffset_{0.0F};
   bool projectManagerOpen_{true};
   bool projectLoaded_{false};
   int activeAssetTab_{0};
