@@ -64,6 +64,10 @@ float depthDeltaAt(vec3 rayPosition, vec2 sceneUv, out vec3 surfacePosition) {
 }
 
 void main() {
+  if (ss.traceParameters.x <= 0.0) {
+    outReflectionDelta = vec4(0.0);
+    return;
+  }
   vec2 sceneUv = ss.viewportUvTransform.xy + uv * ss.viewportUvTransform.zw;
   float depth = texture(sceneDepth, sceneUv).r;
   if (depth >= 0.999999) {
