@@ -9,12 +9,22 @@ layout(push_constant) uniform DepthPyramidSettings {
 
 void main() {
   ivec2 sourceSize = textureSize(sourceDepthOrRange, 0);
-  ivec2 base = ivec2(gl_FragCoord.xy) * 2;
+  ivec2 destinationPixel = ivec2(gl_FragCoord.xy);
+  ivec2 base = destinationPixel * 2;
+  ivec2 destinationSize = max(sourceSize / 2, ivec2(1));
+  bool includeEdgeColumn = destinationPixel.x == destinationSize.x - 1 &&
+                           (sourceSize.x & 1) != 0;
+  bool includeEdgeRow = destinationPixel.y == destinationSize.y - 1 &&
+                        (sourceSize.y & 1) != 0;
   float minimumDepth = 1.0;
   float maximumDepth = 0.0;
 
-  for (int y = 0; y < 2; ++y) {
-    for (int x = 0; x < 2; ++x) {
+  // Vulkan mip extents use floor division. The final destination texel must
+  // also absorb any odd source edge so that the min/max range stays conservative.
+  for (int y = 0; y < 3; ++y) {
+    if (y == 2 && !includeEdgeRow) continue;
+    for (int x = 0; x < 3; ++x) {
+      if (x == 2 && !includeEdgeColumn) continue;
       ivec2 pixel = min(base + ivec2(x, y), sourceSize - 1);
       vec4 sampleValue = texelFetch(sourceDepthOrRange, pixel, 0);
       float sampleMinimum = sampleValue.r;
