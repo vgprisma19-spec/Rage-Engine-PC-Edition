@@ -133,6 +133,13 @@ if(BUILD_TESTING)
  endif()
  add_test(NAME rage_shadow_cascade_settings COMMAND rage_shadow_settings_tests)
 
+ add_executable(rage_cloud_noise_tests tests/CloudNoiseDataTests.cpp)
+ target_include_directories(rage_cloud_noise_tests PRIVATE src)
+ if(MSVC)
+  target_compile_options(rage_cloud_noise_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_cloud_noise_asset_validation COMMAND rage_cloud_noise_tests)
+
  add_executable(rage_foundation_tests
   tests/EngineFoundationTests.cpp
   src/core/Time.cpp src/core/JobSystem.cpp src/core/InputReplay.cpp
