@@ -6,7 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
+#include <iterator>
 
 namespace rage {
 namespace {
@@ -55,6 +55,7 @@ bool AudioSystem::playWave(const std::filesystem::path& path, bool loop,
   stop();
   if (!send(L"open " + quoted + L" type waveaudio alias " + kAudioAlias, error)) return false;
   currentPath_ = std::filesystem::absolute(path);
+  opened_ = true;
   if (!setVolume(volume, error)) {
     stop();
     return false;
@@ -89,10 +90,11 @@ bool AudioSystem::resume(std::string* error) {
 }
 
 void AudioSystem::stop() {
-  if (playing_) {
+  if (opened_) {
     send(std::wstring(L"stop ") + kAudioAlias, nullptr);
     send(std::wstring(L"close ") + kAudioAlias, nullptr);
   }
+  opened_ = false;
   playing_ = false;
   paused_ = false;
   currentPath_.clear();
@@ -101,7 +103,7 @@ void AudioSystem::stop() {
 bool AudioSystem::setVolume(float volume, std::string* error) {
   if (!std::isfinite(volume)) volume = 0.8F;
   volume_ = std::clamp(volume, 0.0F, 1.0F);
-  if (!playing_) {
+  if (!opened_) {
     if (error) error->clear();
     return true;
   }
