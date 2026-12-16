@@ -348,8 +348,8 @@ bool pointInQuad(const ImVec2& point, const std::array<ImVec2, 4>& quad) {
 std::optional<std::filesystem::path> chooseModelFile() {
   std::array<wchar_t, 32768> filename{};
   const wchar_t filter[] =
-    L"RAGE supported 3D models (*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.x3d;*.3ds;*.stl;*.ply;*.3mf)\0"
-    L"*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.x3d;*.3ds;*.stl;*.ply;*.3mf\0"
+    L"RAGE supported 3D models (*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.vrml;*.x3d;*.x3dv;*.3ds;*.stl;*.ply;*.3mf)\0"
+    L"*.gltf;*.glb;*.fbx;*.usd;*.usda;*.usdc;*.usdz;*.obj;*.dae;*.wrl;*.vrml;*.x3d;*.x3dv;*.3ds;*.stl;*.ply;*.3mf\0"
     L"All files (*.*)\0*.*\0\0";
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
