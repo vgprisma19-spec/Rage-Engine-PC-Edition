@@ -1838,7 +1838,9 @@ bool VulkanContext::createHdrResources() {
   if (!createGBufferTargets(gbufferNormalImages_, gbufferNormalMemories_,
                             gbufferNormalViews_, "create normal/roughness G-buffer") ||
       !createGBufferTargets(gbufferAlbedoImages_, gbufferAlbedoMemories_,
-                            gbufferAlbedoViews_, "create albedo/metallic G-buffer")) return false;
+                            gbufferAlbedoViews_, "create albedo/metallic G-buffer") ||
+      !createGBufferTargets(gbufferMotionImages_, gbufferMotionMemories_,
+                            gbufferMotionViews_, "create object motion-vector G-buffer")) return false;
 
   VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
   sampler.magFilter = VK_FILTER_LINEAR; sampler.minFilter = VK_FILTER_LINEAR;
@@ -3220,7 +3222,7 @@ bool VulkanContext::createSceneFramebuffers() {
   sceneFramebuffers_.resize(hdrImageViews_.size(), VK_NULL_HANDLE);
   for (std::size_t i = 0; i < hdrImageViews_.size(); ++i) {
     const std::array attachments{hdrImageViews_[i], gbufferNormalViews_[i],
-                                 gbufferAlbedoViews_[i], depthImageViews_[i]};
+                                 gbufferAlbedoViews_[i], gbufferMotionViews_[i], depthImageViews_[i]};
     VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     info.renderPass = sceneRenderPass_; info.attachmentCount = static_cast<std::uint32_t>(attachments.size());
     info.pAttachments = attachments.data(); info.width = swapchainExtent_.width;
@@ -3981,6 +3983,7 @@ void VulkanContext::cleanupHdrResources() {
   };
   destroyImages(gbufferNormalViews_, gbufferNormalImages_, gbufferNormalMemories_);
   destroyImages(gbufferAlbedoViews_, gbufferAlbedoImages_, gbufferAlbedoMemories_);
+  destroyImages(gbufferMotionViews_, gbufferMotionImages_, gbufferMotionMemories_);
   destroyImages(hdrImageViews_, hdrImages_, hdrImageMemories_);
   hdrFormat_ = VK_FORMAT_UNDEFINED;
 }
