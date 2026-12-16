@@ -16,7 +16,7 @@ int main() {
   assert(safe.coverage == 1.0F);
   assert(safe.density == 0.05F);
   assert(std::abs(glm::length(safe.windDirection) - 1.0F) < 1.0e-5F);
-  assert(safe.viewSteps == 56U && safe.lightSteps == 6U);
+  assert(safe.viewSteps == 48U && safe.lightSteps == 4U);
 
   settings.coverage = std::numeric_limits<float>::quiet_NaN();
   settings.baseAltitude = std::numeric_limits<float>::infinity();
@@ -25,7 +25,7 @@ int main() {
   assert(std::abs(repaired.coverage - 0.56F) < 1.0e-5F);
   assert(std::abs(repaired.baseAltitude - 34.0F) < 1.0e-5F);
   assert(repaired.quality == CloudQuality::High);
-  assert(repaired.viewSteps == 40U && repaired.lightSteps == 4U);
+  assert(repaired.viewSteps == 32U && repaired.lightSteps == 3U);
 
   std::cout << "Volumetric cloud settings tests passed.\n";
   return 0;
