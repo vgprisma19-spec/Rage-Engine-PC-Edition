@@ -128,13 +128,22 @@ struct alignas(16) ScreenSpaceUniformData {
   glm::vec4 screenInfo{1.0F, 1.0F, 1.0F, 1.0F};
   // SSR max distance, depth thickness, SSGI radius in pixels, SSGI enabled flag.
   glm::vec4 traceParameters{80.0F, 0.14F, 48.0F, 1.0F};
+  glm::mat4 previousViewProjection{1.0F};
+  // history valid, history weight, depth rejection threshold, normal dot threshold
+  glm::vec4 temporalSettings{0.0F, 0.88F, 0.003F, 0.82F};
+  glm::vec4 previousViewportUvTransform{0.0F, 0.0F, 1.0F, 1.0F};
+  glm::vec4 frameInfo{0.0F};
 };
-static_assert(sizeof(ScreenSpaceUniformData) == 192,
+static_assert(sizeof(ScreenSpaceUniformData) == 304,
               "Screen-space uniform block must match SSR/SSGI std140 layout.");
 static_assert(offsetof(ScreenSpaceUniformData, viewportUvTransform) == 144 &&
               offsetof(ScreenSpaceUniformData, screenInfo) == 160 &&
-              offsetof(ScreenSpaceUniformData, traceParameters) == 176,
-              "Screen-space uniform fields must match shader std140 offsets.");
+              offsetof(ScreenSpaceUniformData, traceParameters) == 176 &&
+              offsetof(ScreenSpaceUniformData, previousViewProjection) == 192 &&
+              offsetof(ScreenSpaceUniformData, temporalSettings) == 256 &&
+              offsetof(ScreenSpaceUniformData, previousViewportUvTransform) == 272 &&
+              offsetof(ScreenSpaceUniformData, frameInfo) == 288,
+              "Screen-space temporal history fields must match shader std140 offsets.");
 
 struct alignas(16) DrawUniformData {
   glm::mat4 model{1.0F};
