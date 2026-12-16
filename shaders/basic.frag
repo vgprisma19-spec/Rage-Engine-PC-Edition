@@ -8,9 +8,11 @@ layout(location=5) in vec4 shadowPosition2;
 layout(location=6) in vec2 texCoord;
 layout(location=7) in vec4 worldTangent;
 layout(location=8) in vec4 shadowPosition3;
+layout(location=9) noperspective in vec4 motionData;
 layout(location=0) out vec4 outColor;
 layout(location=1) out vec4 outNormalRoughness;
 layout(location=2) out vec4 outAlbedoMetallic;
+layout(location=3) out vec4 outMotionVectors;
 layout(set=0,binding=0,std140) uniform DrawData {
   mat4 model; vec4 baseColor; vec4 materialParams; vec4 emissiveData;
   vec4 lightDirectionIntensity; vec4 lightColor; vec4 cameraPosition; vec4 cameraForward;
@@ -200,4 +202,7 @@ void main(){
   // reflective tracing by writing maximum roughness and zero metallic.
   outNormalRoughness=vec4(n,model==0?effectiveRoughness:1.0);
   outAlbedoMetallic=vec4(weatheredBase,model==0?metallic:0.0);
+  // XY is currentUV - previousUV; Z/W carry current and previous Vulkan depth.
+  // This is generated from both object transforms, not just camera movement.
+  outMotionVectors=motionData;
 }

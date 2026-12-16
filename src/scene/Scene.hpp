@@ -17,6 +17,8 @@ enum class EntityKind : std::uint8_t {
   DirectionalLight = 3
 };
 
+struct MeshGeometry;
+
 enum class PrimitiveType : std::uint8_t {
   Cube = 0, Plane, Sphere, Icosphere, Cylinder, Cone, Capsule, Torus, Pyramid, Disc
 };
@@ -115,6 +117,7 @@ struct Entity {
 
 struct RenderInstance {
   glm::mat4 model{1.0F};
+  glm::mat4 previousModel{1.0F};
   std::uint64_t entityId{0};
   std::shared_ptr<const MeshGeometry> mesh;
   MaterialComponent material;

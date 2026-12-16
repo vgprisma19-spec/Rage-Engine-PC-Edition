@@ -106,9 +106,9 @@ private:
  std::vector<VkImage> depthImages_;std::vector<VkDeviceMemory> depthImageMemories_;std::vector<VkImageView> depthImageViews_;
  VkFormat depthFormat_{VK_FORMAT_UNDEFINED};
  std::vector<VkImage> hdrImages_;std::vector<VkDeviceMemory> hdrImageMemories_;std::vector<VkImageView> hdrImageViews_;
- std::vector<VkImage> gbufferNormalImages_,gbufferAlbedoImages_;
- std::vector<VkDeviceMemory> gbufferNormalMemories_,gbufferAlbedoMemories_;
- std::vector<VkImageView> gbufferNormalViews_,gbufferAlbedoViews_;
+ std::vector<VkImage> gbufferNormalImages_,gbufferAlbedoImages_,gbufferMotionImages_;
+ std::vector<VkDeviceMemory> gbufferNormalMemories_,gbufferAlbedoMemories_,gbufferMotionMemories_;
+ std::vector<VkImageView> gbufferNormalViews_,gbufferAlbedoViews_,gbufferMotionViews_;
  VkFormat hdrFormat_{VK_FORMAT_UNDEFINED};VkSampler hdrSampler_{VK_NULL_HANDLE};
  VkRenderPass sceneRenderPass_{VK_NULL_HANDLE};VkRenderPass renderPass_{VK_NULL_HANDLE};
  VkPipelineLayout pipelineLayout_{VK_NULL_HANDLE};VkPipeline graphicsPipeline_{VK_NULL_HANDLE};
@@ -136,6 +136,8 @@ private:
  std::uint64_t screenSpaceFrameIndex_{0};
  std::uint32_t previousSsgiHistoryImageIndex_{0};
  bool hasSsgiHistory_{false};
+ bool hasPreviousSceneTransforms_{false};
+ std::unordered_map<std::uint64_t, glm::mat4> previousModelMatrices_;
  VkDescriptorSetLayout toneMapDescriptorSetLayout_{VK_NULL_HANDLE};VkDescriptorPool toneMapDescriptorPool_{VK_NULL_HANDLE};
  std::vector<VkDescriptorSet> toneMapDescriptorSets_;VkPipelineLayout toneMapPipelineLayout_{VK_NULL_HANDLE};VkPipeline toneMapPipeline_{VK_NULL_HANDLE};
  VkImage shadowImage_{VK_NULL_HANDLE};VkDeviceMemory shadowImageMemory_{VK_NULL_HANDLE};VkImageView shadowImageView_{VK_NULL_HANDLE};

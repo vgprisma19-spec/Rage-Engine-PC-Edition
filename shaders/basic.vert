@@ -13,16 +13,27 @@ layout(location=5) out vec4 shadowPosition2;
 layout(location=6) out vec2 texCoord;
 layout(location=7) out vec4 worldTangent;
 layout(location=8) out vec4 shadowPosition3;
+layout(location=9) noperspective out vec4 motionData;
 layout(set=0,binding=0,std140) uniform DrawData {
   mat4 model; vec4 baseColor; vec4 materialParams; vec4 emissiveData;
   vec4 lightDirectionIntensity; vec4 lightColor; vec4 cameraPosition; vec4 cameraForward;
   mat4 lightViewProjection[4]; vec4 shadowCascadeSplits; vec4 shadowCascadeTexelWorldSize;
   vec4 shadowSettings; vec4 surfaceParams;
 } drawData;
-layout(push_constant) uniform TransformBlock { mat4 modelViewProjection; } transformData;
+layout(push_constant) uniform TransformBlock {
+  mat4 modelViewProjection;
+  mat4 previousModelViewProjection;
+} transformData;
 void main() {
   vec4 world=drawData.model*vec4(inPosition,1.0);
-  gl_Position=transformData.modelViewProjection*vec4(inPosition,1.0);
+  vec4 currentClip=transformData.modelViewProjection*vec4(inPosition,1.0);
+  vec4 previousClip=transformData.previousModelViewProjection*vec4(inPosition,1.0);
+  gl_Position=currentClip;
+  vec2 currentUv=currentClip.xy/max(abs(currentClip.w),1.0e-6)*0.5+0.5;
+  vec2 previousUv=previousClip.xy/max(abs(previousClip.w),1.0e-6)*0.5+0.5;
+  float currentDepth=currentClip.z/max(abs(currentClip.w),1.0e-6);
+  float previousDepth=previousClip.z/max(abs(previousClip.w),1.0e-6);
+  motionData=vec4(currentUv-previousUv,currentDepth,previousDepth);
   vertexColor=inColor;
   mat3 model3=mat3(drawData.model);
   vec3 normal=normalize(transpose(inverse(model3))*inNormal);
