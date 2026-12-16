@@ -376,7 +376,7 @@ std::optional<std::filesystem::path> chooseEnvironmentHdrFile() {
 
 std::optional<std::filesystem::path> chooseProjectManifestFile() {
   std::array<wchar_t, 32768> filename{};
-  const wchar_t filter[] = L"RAGE Project (RAGEProject.json)\\0RAGEProject.json\\0JSON files (*.json)\\0*.json\\0\\0";
+  const wchar_t filter[] = L"RAGE Project (RAGEProject.json)\0RAGEProject.json\0JSON files (*.json)\0*.json\0\0";
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
   dialog.lpstrFilter = filter;
@@ -403,7 +403,7 @@ std::optional<std::filesystem::path> chooseProjectParentFolder() {
 
 std::optional<std::filesystem::path> chooseWaveFile() {
   std::array<wchar_t, 32768> filename{};
-  const wchar_t filter[] = L"WAV audio (*.wav)\\0*.wav\\0All files (*.*)\\0*.*\\0\\0";
+  const wchar_t filter[] = L"WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0\0";
   OPENFILENAMEW dialog{};
   dialog.lStructSize = sizeof(dialog);
   dialog.lpstrFilter = filter;
