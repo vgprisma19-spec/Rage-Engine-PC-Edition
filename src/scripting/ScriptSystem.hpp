@@ -55,6 +55,13 @@ public:
 
 private:
   struct Entry {
+    Entry();
+    ~Entry();
+    Entry(Entry&&) noexcept;
+    Entry& operator=(Entry&&) noexcept;
+    Entry(const Entry&) = delete;
+    Entry& operator=(const Entry&) = delete;
+
     ScriptStatus status;
     std::unique_ptr<NativeScript> native;
     lua_State* lua{nullptr};

@@ -520,7 +520,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio,
     return;
   }
 
-  ImGui::DockSpaceOverViewport(ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+  ImGui::DockSpaceOverViewport(0, ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
   const float top = 44.0F;
   const float bottom = std::clamp(display.y * 0.25F, 170.0F, 245.0F);
   const float left = std::clamp(display.x * 0.18F, 220.0F, 285.0F);
@@ -2676,11 +2676,16 @@ void EditorLayer::renderUiDesigner() {
                       canvasOrigin.y + rect.position.y * scale};
       const ImVec2 p1{p0.x + rect.size.x * scale, p0.y + rect.size.y * scale};
       const float alpha = element.opacity * element.backgroundColor.a;
-      const ImU32 fill = ImGui::ColorConvertFloat4ToU32({
+      const ImVec4 backgroundColor{
         element.backgroundColor.r, element.backgroundColor.g,
         element.backgroundColor.b, alpha
-      });
-      const ImU32 textColor = ImGui::ColorConvertFloat4ToU32(element.textColor);
+      };
+      const ImVec4 uiTextColor{
+        element.textColor.r, element.textColor.g,
+        element.textColor.b, element.textColor.a
+      };
+      const ImU32 fill = ImGui::ColorConvertFloat4ToU32(backgroundColor);
+      const ImU32 textColor = ImGui::ColorConvertFloat4ToU32(uiTextColor);
       const bool selected = selectedUiElement_ == element.id;
       const float radius = element.cornerRadius * scale;
       switch (element.type) {

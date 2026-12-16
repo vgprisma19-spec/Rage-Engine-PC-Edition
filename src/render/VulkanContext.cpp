@@ -3435,7 +3435,7 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
      {"directionalShadowDepth", RenderResourceAccess::Read}},
     {"Directional Shadow Map"},
     [this, commandBuffer, &visibleInstances, &scenePassActive, &viewport, &viewportScissor,
-     viewProjection, vertexOffset, imageIndex]() {
+     viewProjection, vertexOffset, imageIndex, cloudSettings, elapsedSeconds]() {
       VkClearValue sceneClear[4]{};
       sceneClear[0].color = {{0.025F, 0.035F, 0.060F, 1.0F}};
       sceneClear[1].color = {{0.0F, 0.0F, 0.0F, 0.0F}};

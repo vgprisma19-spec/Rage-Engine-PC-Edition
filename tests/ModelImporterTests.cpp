@@ -139,15 +139,15 @@ int main() {
     // A GLB 2.0 file shares the glTF mesh/accessor schema but stores JSON and
     // binary buffer chunks in the same container.
     std::string glbJson =
-      "{\\"asset\\":{\\"version\\":\\"2.0\\",\\"generator\\":\\"RAGE GLB tests\\"},"
-      "\\"buffers\\":[{\\"byteLength\\":42}],"
-      "\\"bufferViews\\":[{\\"buffer\\":0,\\"byteOffset\\":0,\\"byteLength\\":36,\\"target\\":34962},"
-      "{\\"buffer\\":0,\\"byteOffset\\":36,\\"byteLength\\":6,\\"target\\":34963}],"
-      "\\"accessors\\":[{\\"bufferView\\":0,\\"componentType\\":5126,\\"count\\":3,\\"type\\":\\"VEC3\\",\\"min\\":[0,0,0],\\"max\\":[1,1,0]},"
-      "{\\"bufferView\\":1,\\"componentType\\":5123,\\"count\\":3,\\"type\\":\\"SCALAR\\"}],"
-      "\\"meshes\\":[{\\"name\\":\\"GLBTriangle\\",\\"primitives\\":[{\\"attributes\\":{\\"POSITION\\":0},\\"indices\\":1,\\"mode\\":4}]}],"
-      "\\"nodes\\":[{\\"name\\":\\"GLBNode\\",\\"mesh\\":0}],"
-      "\\"scenes\\":[{\\"nodes\\":[0]}],\\"scene\\":0}";
+      "{\"asset\":{\"version\":\"2.0\",\"generator\":\"RAGE GLB tests\"},"
+      "\"buffers\":[{\"byteLength\":42}],"
+      "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36,\"target\":34962},"
+      "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6,\"target\":34963}],"
+      "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
+      "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+      "\"meshes\":[{\"name\":\"GLBTriangle\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"mode\":4}]}],"
+      "\"nodes\":[{\"name\":\"GLBNode\",\"mesh\":0}],"
+      "\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
     while ((glbJson.size() & 3U) != 0U) glbJson.push_back(' ');
     std::vector<std::uint8_t> glbBytes;
     std::vector<std::uint8_t> glbBinary = gltfBinary;

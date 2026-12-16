@@ -22,6 +22,11 @@ struct ScriptSystem::LuaContext {
   std::size_t memoryLimitBytes{16U * 1024U * 1024U};
 };
 
+ScriptSystem::Entry::Entry() = default;
+ScriptSystem::Entry::~Entry() = default;
+ScriptSystem::Entry::Entry(Entry&&) noexcept = default;
+ScriptSystem::Entry& ScriptSystem::Entry::operator=(Entry&&) noexcept = default;
+
 namespace {
 constexpr int kLuaInstructionBudget = 100000;
 char kLuaContextRegistryKey = 0;
