@@ -18,6 +18,8 @@ struct ScriptSystem::LuaContext {
   Scene* scene{nullptr};
   std::uint64_t entityId{0};
   float deltaSeconds{0.0F};
+  std::size_t allocatedBytes{0};
+  std::size_t memoryLimitBytes{16U * 1024U * 1024U};
 };
 
 namespace {
