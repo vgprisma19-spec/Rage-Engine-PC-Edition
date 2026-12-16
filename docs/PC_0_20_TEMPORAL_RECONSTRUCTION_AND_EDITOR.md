@@ -16,12 +16,12 @@ Status: implementation branch in progress. This document separates verified work
 
 ## Implemented in this branch
 
-### First shadow-quality pass
-- Directional CSM atlas resolution increased from 2048² to 4096² per cascade.
-- Stable cascade texel snapping remains enabled.
-- Receiver filtering changed from uniform 3x3 PCF to weighted 5x5 PCF.
-- The receiver bias remains slope-aware and uses the geometric receiver normal.
-- This reduces shadow stair-stepping and blockiness, but is not a claim that all shadow artifacts are eliminated.
+### Configurable directional shadow system
+- Four cascaded shadow maps with logarithmic/uniform split distribution, overlap for cascade blending, texel-snapped projections, and fitted light-space depth ranges that account for nearby shadow casters.
+- Resolution presets: Low 1024², Medium 2048², High 4096² and Ultra 4096² per cascade. A runtime preset change waits for the device, rebuilds shadow images, views, per-cascade framebuffers and the shadow pipeline, then refreshes draw descriptors.
+- Selectable Hard, Poisson PCF and optional PCSS receiver filters. PCSS performs blocker search followed by variable-radius filtering. Manual depth comparisons keep the filter path independent from hardware comparison sampling.
+- Editor controls expose preset, filter, CSM distance/split/blend, depth and normal bias, PCF radius, PCSS light size, blocker/filter sample counts and cascade visualization.
+- The 4096² modes have significant memory cost. Medium is the safer fallback on memory-constrained GPUs. Visual artifacts, bias tuning and PCSS softness still require Windows GPU validation.
 
 ### Existing systems retained
 - Four cascaded directional shadow maps and cascade blending.
