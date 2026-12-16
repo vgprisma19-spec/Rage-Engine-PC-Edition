@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(RAGEEngine VERSION 0.18.0 LANGUAGES CXX)
+project(RAGEEngine VERSION 0.19.0 LANGUAGES CXX)
 include(CTest)
 option(RAGE_BUILD_EDITOR "Build the RAGE desktop editor" ON)
 option(RAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -40,6 +40,8 @@ set(RAGE_TONEMAP_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/tonemap.frag.spv")
 set(RAGE_SHADOW_VERTEX_SPV "${RAGE_SHADER_OUTPUT_DIR}/shadow.vert.spv")
 set(RAGE_SKY_VERTEX_SPV "${RAGE_SHADER_OUTPUT_DIR}/sky.vert.spv")
 set(RAGE_SKY_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/sky.frag.spv")
+set(RAGE_SSR_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/ssr.frag.spv")
+set(RAGE_SSGI_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/ssgi.frag.spv")
 add_custom_command(OUTPUT "${RAGE_VERTEX_SPV}"
  COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic.vert" -o "${RAGE_VERTEX_SPV}"
  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic.vert" VERBATIM)
@@ -61,9 +63,16 @@ add_custom_command(OUTPUT "${RAGE_SKY_VERTEX_SPV}"
 add_custom_command(OUTPUT "${RAGE_SKY_FRAGMENT_SPV}"
  COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag" -o "${RAGE_SKY_FRAGMENT_SPV}"
  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/sky.frag" VERBATIM)
+add_custom_command(OUTPUT "${RAGE_SSR_FRAGMENT_SPV}"
+ COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssr.frag" -o "${RAGE_SSR_FRAGMENT_SPV}"
+ DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssr.frag" VERBATIM)
+add_custom_command(OUTPUT "${RAGE_SSGI_FRAGMENT_SPV}"
+ COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssgi.frag" -o "${RAGE_SSGI_FRAGMENT_SPV}"
+ DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssgi.frag" VERBATIM)
 add_custom_target(rage_shaders ALL DEPENDS "${RAGE_VERTEX_SPV}" "${RAGE_FRAGMENT_SPV}"
  "${RAGE_TONEMAP_VERTEX_SPV}" "${RAGE_TONEMAP_FRAGMENT_SPV}" "${RAGE_SHADOW_VERTEX_SPV}"
- "${RAGE_SKY_VERTEX_SPV}" "${RAGE_SKY_FRAGMENT_SPV}")
+ "${RAGE_SKY_VERTEX_SPV}" "${RAGE_SKY_FRAGMENT_SPV}"
+ "${RAGE_SSR_FRAGMENT_SPV}" "${RAGE_SSGI_FRAGMENT_SPV}")
 add_library(rage_core
  src/core/Engine.cpp src/core/Time.cpp src/core/JobSystem.cpp src/core/InputReplay.cpp
  src/editor/EditorLayer.cpp src/platform/Window.cpp src/platform/InputSystem.cpp
@@ -100,7 +109,9 @@ if(RAGE_BUILD_EDITOR)
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_TONEMAP_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/tonemap.frag.spv"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SHADOW_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/shadow.vert.spv"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.vert.spv"
-  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.frag.spv" VERBATIM)
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.frag.spv"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SSR_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/ssr.frag.spv"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SSGI_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/ssgi.frag.spv" VERBATIM)
 endif()
 
 if(BUILD_TESTING)
