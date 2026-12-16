@@ -417,6 +417,29 @@ std::optional<std::filesystem::path> chooseWaveFile() {
   return std::filesystem::path(filename.data());
 }
 
+std::optional<std::filesystem::path> chooseLuaFile() {
+  std::array<wchar_t, 32768> filename{};
+  const wchar_t filter[] = L"Lua scripts (*.lua)\0*.lua\0All files (*.*)\0*.*\0\0";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.lpstrFilter = filter;
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.lpstrTitle = L"Assign a Lua script to this entity";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+  return std::filesystem::path(filename.data());
+}
+
+std::string safeScriptStem(std::string name) {
+  for (char& value : name) {
+    const unsigned char ch = static_cast<unsigned char>(value);
+    if (!(std::isalnum(ch) || value == '_' || value == '-')) value = '_';
+  }
+  if (name.empty()) name = "Entity";
+  return name;
+}
+
 struct GizmoAxisVisual {
   glm::vec3 worldAxis{0.0F};
   ImVec2 end{0.0F, 0.0F};
@@ -512,7 +535,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio,
   renderViewport(scene, camera, left, top, viewportWidth, viewportHeight);
   renderContentBrowser(scene, left, display.y - bottom, viewportWidth, bottom);
   if (uiDesignerVisible_) renderUiDesigner();
-  if (scriptEditorVisible_) renderScriptEditor();
+  if (scriptEditorVisible_) renderScriptEditor(scene, scripts);
   ImGui::Render();
 }
 
@@ -1031,8 +1054,137 @@ void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, ScriptSystem
     }
 
     if (ImGui::BeginTabItem("SCRIPTS")) {
-      ImGui::TextDisabled("SCRIPT WORKSPACE");
-      ImGui::TextWrapped("Script components and runtime bindings are the next engine layer.");
+      ImGui::TextDisabled("LUA 5.4 | ENTITY BEHAVIOURS");
+      Entity* scriptTarget = scene.findEntity(selectedEntity_);
+      if (!scriptTarget) {
+        ImGui::TextWrapped("Select an entity in the hierarchy to attach or edit its behaviour.");
+      } else {
+        ImGui::Text("Target: %s  (ID %llu)", scriptTarget->name.c_str(),
+                    static_cast<unsigned long long>(scriptTarget->id));
+        bool hasScript = scriptTarget->script.has_value();
+        if (ImGui::Checkbox("Script Component", &hasScript)) {
+          if (hasScript) {
+            scriptTarget->script.emplace();
+            scriptTarget->script->enabled = true;
+          } else {
+            scriptTarget->script.reset();
+            scripts.detach(scriptTarget->id);
+          }
+        }
+
+        if (!scriptTarget->script) {
+          ImGui::TextWrapped("Attach a Lua file to give this entity its own lifecycle and transformation API.");
+          if (ImGui::Button("CREATE LUA SCRIPT", {-1.0F, 32.0F})) {
+            try {
+              const auto folder = activeProjectPath_ / "Assets" / "Scripts";
+              std::filesystem::create_directories(folder);
+              std::string stem = safeScriptStem(scriptTarget->name);
+              auto path = folder / (stem + ".lua");
+              unsigned int suffix = 1;
+              while (std::filesystem::exists(path)) {
+                path = folder / (stem + "_" + std::to_string(suffix++) + ".lua");
+              }
+              std::ofstream output(path, std::ios::binary | std::ios::trunc);
+              output << "-- RAGE Engine Lua 5.4 behaviour\n"
+                        "-- Available API: rage.log, rage.delta_time(), rage.entity.*\n\n"
+                        "function on_create()\n"
+                        "    rage.log(\"Created: \" .. rage.entity.get_name())\n"
+                        "end\n\n"
+                        "function on_update(dt)\n"
+                        "    -- Example: rage.entity.translate(0, 0, 1.0 * dt)\n"
+                        "end\n\n"
+                        "function on_destroy()\n"
+                        "    rage.log(\"Destroyed: \" .. rage.entity.get_name())\n"
+                        "end\n";
+              if (!output) throw std::runtime_error("Could not write Lua script file.");
+              scriptTarget->script.emplace();
+              scriptTarget->script->assetPath = std::filesystem::absolute(path).string();
+              scriptTarget->script->enabled = true;
+              saveScene(scene);
+              scriptEditorPath_ = path;
+              std::ifstream input(path, std::ios::binary);
+              const std::string source((std::istreambuf_iterator<char>(input)),
+                                       std::istreambuf_iterator<char>());
+              std::fill(scriptEditorBuffer_.begin(), scriptEditorBuffer_.end(), '\0');
+              std::copy_n(source.c_str(), std::min(source.size(), scriptEditorBuffer_.size() - 1U),
+                          scriptEditorBuffer_.data());
+              scriptEditorVisible_ = true;
+              statusMessage_ = "Created Lua behaviour " + path.filename().string();
+            } catch (const std::exception& exception) {
+              statusMessage_ = "Lua script creation failed: " + std::string(exception.what());
+            }
+          }
+          if (ImGui::Button("ASSIGN EXISTING LUA FILE...", {-1.0F, 28.0F})) {
+            if (const auto selectedFile = chooseLuaFile()) {
+              try {
+                const auto folder = activeProjectPath_ / "Assets" / "Scripts";
+                std::filesystem::create_directories(folder);
+                auto destination = folder / selectedFile->filename();
+                if (std::filesystem::exists(destination)) {
+                  unsigned int suffix = 1;
+                  const auto stem = selectedFile->stem().string();
+                  do { destination = folder / (stem + "_" + std::to_string(suffix++) + ".lua"); }
+                  while (std::filesystem::exists(destination));
+                }
+                std::filesystem::copy_file(*selectedFile, destination);
+                scriptTarget->script.emplace();
+                scriptTarget->script->assetPath = std::filesystem::absolute(destination).string();
+                scriptTarget->script->enabled = true;
+                saveScene(scene);
+                statusMessage_ = "Assigned " + destination.filename().string();
+              } catch (const std::exception& exception) {
+                statusMessage_ = "Could not assign Lua script: " + std::string(exception.what());
+              }
+            }
+          }
+        } else {
+          ImGui::TextWrapped("%s", scriptTarget->script->assetPath.c_str());
+          ImGui::Checkbox("Enabled", &scriptTarget->script->enabled);
+          const ScriptStatus* runtimeStatus = scripts.status(scriptTarget->id);
+          if (runtimeStatus) {
+            ImGui::TextColored(runtimeStatus->enabled ? ImVec4(0.35F,0.85F,0.55F,1.0F)
+                                                       : ImVec4(1.0F,0.38F,0.32F,1.0F),
+                               "%s", runtimeStatus->enabled ? "RUNNING / ENABLED" : "DISABLED / ERROR");
+            if (!runtimeStatus->lastError.empty()) ImGui::TextWrapped("Runtime error: %s", runtimeStatus->lastError.c_str());
+          } else {
+            ImGui::TextDisabled("Waiting for the next simulation update to load the Lua runtime.");
+          }
+          if (ImGui::Button("OPEN SCRIPT EDITOR", {-1.0F, 30.0F})) {
+            scriptEditorPath_ = std::filesystem::u8path(scriptTarget->script->assetPath);
+            std::ifstream input(scriptEditorPath_, std::ios::binary);
+            if (!input) statusMessage_ = "Could not open the assigned Lua file.";
+            else {
+              const std::string source((std::istreambuf_iterator<char>(input)),
+                                       std::istreambuf_iterator<char>());
+              if (source.size() >= scriptEditorBuffer_.size()) {
+                statusMessage_ = "Lua file is larger than the 64 KiB editor buffer.";
+              } else {
+                std::fill(scriptEditorBuffer_.begin(), scriptEditorBuffer_.end(), '\0');
+                std::copy_n(source.c_str(), source.size(), scriptEditorBuffer_.data());
+                scriptEditorVisible_ = true;
+              }
+            }
+          }
+          if (ImGui::Button("RELOAD SCRIPT", {-1.0F, 28.0F})) {
+            std::string reloadError;
+            if (!scripts.reloadLua(scriptTarget->id, scene, &reloadError))
+              statusMessage_ = "Lua reload failed: " + reloadError;
+            else statusMessage_ = "Lua script reloaded.";
+          }
+          if (ImGui::Button("REMOVE SCRIPT COMPONENT", {-1.0F, 28.0F})) {
+            scripts.detach(scriptTarget->id);
+            scriptTarget->script.reset();
+            saveScene(scene);
+          }
+        }
+      }
+      ImGui::Separator();
+      ImGui::TextDisabled("RAGE LUA API");
+      ImGui::BulletText("rage.entity.get_position() / set_position(x,y,z)");
+      ImGui::BulletText("rage.entity.translate(x,y,z) / set_rotation(x,y,z)");
+      ImGui::BulletText("rage.entity.set_scale(x,y,z) / get_name()");
+      ImGui::BulletText("rage.delta_time() / rage.log(message)");
+      ImGui::TextWrapped("Each entity runs in an independent Lua state. Standard file, OS, package and debug libraries are disabled; callbacks have an instruction budget.");
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("SCENE")) {
@@ -2215,6 +2367,48 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
     }
   }
   ImGui::EndChild();
+  ImGui::End();
+}
+
+void EditorLayer::renderScriptEditor(Scene& scene, ScriptSystem& scripts) {
+  ImGui::SetNextWindowSize({900.0F, 640.0F}, ImGuiCond_FirstUseEver);
+  ImGui::Begin("RAGE Lua Script Editor", &scriptEditorVisible_, ImGuiWindowFlags_NoCollapse);
+  ImGui::TextDisabled("LUA 5.4 | %s", scriptEditorPath_.filename().string().c_str());
+  ImGui::InputTextMultiline("##LuaSource", scriptEditorBuffer_.data(), scriptEditorBuffer_.size(),
+                            {-1.0F, -ImGui::GetFrameHeightWithSpacing() * 3.0F},
+                            ImGuiInputTextFlags_AllowTabInput);
+  if (ImGui::Button("SAVE FILE")) {
+    try {
+      std::ofstream output(scriptEditorPath_, std::ios::binary | std::ios::trunc);
+      output << scriptEditorBuffer_.data();
+      if (!output) throw std::runtime_error("Disk write failed.");
+      for (const auto& entity : scene.entities()) {
+        if (entity.script && std::filesystem::path(entity.script->assetPath) == scriptEditorPath_) {
+          std::string reloadError;
+          if (!scripts.reloadLua(entity.id, scene, &reloadError)) {
+            scriptEditorStatus_ = "Saved, but reload failed: " + reloadError;
+          } else {
+            scriptEditorStatus_ = "Saved and reloaded successfully.";
+          }
+        }
+      }
+    } catch (const std::exception& exception) {
+      scriptEditorStatus_ = "Save failed: " + std::string(exception.what());
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("RELOAD")) {
+    for (const auto& entity : scene.entities()) {
+      if (entity.script && std::filesystem::path(entity.script->assetPath) == scriptEditorPath_) {
+        std::string reloadError;
+        if (!scripts.reloadLua(entity.id, scene, &reloadError)) scriptEditorStatus_ = reloadError;
+        else scriptEditorStatus_ = "Script reloaded.";
+      }
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("CLOSE")) scriptEditorVisible_ = false;
+  if (!scriptEditorStatus_.empty()) ImGui::TextWrapped("%s", scriptEditorStatus_.c_str());
   ImGui::End();
 }
 
