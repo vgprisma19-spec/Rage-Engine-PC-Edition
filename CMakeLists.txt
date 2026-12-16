@@ -42,6 +42,7 @@ set(RAGE_SKY_VERTEX_SPV "${RAGE_SHADER_OUTPUT_DIR}/sky.vert.spv")
 set(RAGE_SKY_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/sky.frag.spv")
 set(RAGE_SSR_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/ssr.frag.spv")
 set(RAGE_SSGI_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/ssgi.frag.spv")
+set(RAGE_DEPTH_PYRAMID_FRAGMENT_SPV "${RAGE_SHADER_OUTPUT_DIR}/depth_pyramid.frag.spv")
 add_custom_command(OUTPUT "${RAGE_VERTEX_SPV}"
  COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic.vert" -o "${RAGE_VERTEX_SPV}"
  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/basic.vert" VERBATIM)
@@ -111,7 +112,8 @@ if(RAGE_BUILD_EDITOR)
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_VERTEX_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.vert.spv"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SKY_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/sky.frag.spv"
   COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SSR_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/ssr.frag.spv"
-  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SSGI_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/ssgi.frag.spv" VERBATIM)
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_SSGI_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/ssgi.frag.spv"
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RAGE_DEPTH_PYRAMID_FRAGMENT_SPV}" "$<TARGET_FILE_DIR:RAGEEditor>/shaders/depth_pyramid.frag.spv" VERBATIM)
 endif()
 
 if(BUILD_TESTING)
