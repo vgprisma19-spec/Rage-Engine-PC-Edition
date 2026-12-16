@@ -402,8 +402,9 @@ std::shared_ptr<MeshGeometry> loadVrml97MeshGeometry(
   std::ifstream input(path, std::ios::binary);
   if (!input) throw std::runtime_error("Could not open VRML file.");
   const std::string source((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-  if (source.find("#VRML") == std::string::npos)
-    throw std::runtime_error("The selected file is not an ASCII VRML97 document.");
+  if (source.find("#VRML") == std::string::npos &&
+      source.find("#X3D") == std::string::npos)
+    throw std::runtime_error("The selected file is not an ASCII VRML97/X3D Classic document.");
 
   std::size_t cursor = 0;
   std::uint32_t currentMesh = 0;
