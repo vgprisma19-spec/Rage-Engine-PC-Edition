@@ -49,6 +49,8 @@ def main() -> None:
             relative = name[len(root_prefix):]
             if not relative or relative == "RAGE-Engine-Graphics-Phase4.2-Immersive-Clouds.zip":
                 continue
+            if relative == ".github/workflows/build-pc-windows.yml":
+                relative = "docs/ci/build-pc-windows.yml"
             target = safe_target(ROOT, relative)
             if info.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -79,7 +81,7 @@ def main() -> None:
                     shutil.copyfileobj(src, dst)
 
     # The imported workflow must target this repository's main branch.
-    build_workflow = ROOT / ".github" / "workflows" / "build-pc-windows.yml"
+    build_workflow = ROOT / "docs" / "ci" / "build-pc-windows.yml"
     if build_workflow.exists():
         content = build_workflow.read_text(encoding="utf-8")
         content = content.replace("branches: [pc-edition]", "branches: [main]")
