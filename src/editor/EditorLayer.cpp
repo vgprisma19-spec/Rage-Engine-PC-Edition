@@ -766,6 +766,19 @@ void EditorLayer::saveProjectSettings() {
         {"reflectionStrength", screenSpaceSettings_.reflectionStrength},
         {"indirectStrength", screenSpaceSettings_.indirectStrength},
         {"indirectHistoryWeight", screenSpaceSettings_.indirectHistoryWeight}
+      }},
+      {"clouds", {
+        {"enabled", cloudSettings_.enabled},
+        {"quality", static_cast<std::uint32_t>(cloudSettings_.quality)},
+        {"coverage", cloudSettings_.coverage},
+        {"density", cloudSettings_.density},
+        {"baseAltitude", cloudSettings_.baseAltitude},
+        {"thickness", cloudSettings_.thickness},
+        {"windSpeed", cloudSettings_.windSpeed},
+        {"windDirection", {cloudSettings_.windDirection.x, cloudSettings_.windDirection.y}},
+        {"detailScale", cloudSettings_.detailScale},
+        {"silverLining", cloudSettings_.silverLining},
+        {"ambientMultiplier", cloudSettings_.ambientMultiplier}
       }}
     };
     const auto file = activeProjectPath_ / "Config" / "EditorSettings.json";
@@ -817,6 +830,23 @@ void EditorLayer::loadProjectSettings() {
     screenSpaceSettings_.indirectStrength = effects.value("indirectStrength", screenSpaceSettings_.indirectStrength);
     screenSpaceSettings_.indirectHistoryWeight = effects.value("indirectHistoryWeight", screenSpaceSettings_.indirectHistoryWeight);
     screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings_);
+    const auto clouds = settings.value("clouds", nlohmann::json::object());
+    cloudSettings_.enabled = clouds.value("enabled", cloudSettings_.enabled);
+    cloudSettings_.quality = static_cast<render::CloudQuality>(
+      clouds.value("quality", static_cast<std::uint32_t>(cloudSettings_.quality)));
+    cloudSettings_.coverage = clouds.value("coverage", cloudSettings_.coverage);
+    cloudSettings_.density = clouds.value("density", cloudSettings_.density);
+    cloudSettings_.baseAltitude = clouds.value("baseAltitude", cloudSettings_.baseAltitude);
+    cloudSettings_.thickness = clouds.value("thickness", cloudSettings_.thickness);
+    cloudSettings_.windSpeed = clouds.value("windSpeed", cloudSettings_.windSpeed);
+    const auto wind = clouds.value("windDirection", nlohmann::json::array({0.72F, 0.38F}));
+    if (wind.is_array() && wind.size() == 2) {
+      cloudSettings_.windDirection = {wind[0].get<float>(), wind[1].get<float>()};
+    }
+    cloudSettings_.detailScale = clouds.value("detailScale", cloudSettings_.detailScale);
+    cloudSettings_.silverLining = clouds.value("silverLining", cloudSettings_.silverLining);
+    cloudSettings_.ambientMultiplier = clouds.value("ambientMultiplier", cloudSettings_.ambientMultiplier);
+    cloudSettings_ = render::sanitizeCloudSettings(cloudSettings_);
   } catch (const std::exception& exception) {
     projectManagerStatus_ = "Project settings could not be read: " + std::string(exception.what());
   }
@@ -1216,6 +1246,33 @@ void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, ScriptSystem
       if (ImGui::Button("SAVE UI CANVAS", {-1.0F, 28.0F})) saveUiCanvas();
       ImGui::TextDisabled("%zu elements | %s", uiCanvas_.elements().size(),
         (activeProjectPath_ / "Assets/UI/Main.rageui.json").string().c_str());
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("CLOUDS")) {
+      ImGui::TextDisabled("NUBIS-STYLE 3D VOLUMETRIC CLOUDS");
+      ImGui::Checkbox("Enable Volumetric Clouds", &cloudSettings_.enabled);
+      const char* qualityNames[] = {"Low", "Medium", "High", "Ultra"};
+      int quality = static_cast<int>(cloudSettings_.quality);
+      if (ImGui::Combo("Cloud Quality", &quality, qualityNames, IM_ARRAYSIZE(qualityNames))) {
+        cloudSettings_.quality = static_cast<render::CloudQuality>(quality);
+        cloudSettings_ = render::sanitizeCloudSettings(cloudSettings_);
+      }
+      ImGui::BeginDisabled(!cloudSettings_.enabled);
+      ImGui::SliderFloat("Cloud Coverage", &cloudSettings_.coverage, 0.0F, 1.0F, "%.2f");
+      ImGui::SliderFloat("Cloud Density", &cloudSettings_.density, 0.05F, 2.5F, "%.2f");
+      ImGui::SliderFloat("Cloud Base Altitude", &cloudSettings_.baseAltitude, 2.0F, 500.0F, "%.1f m");
+      ImGui::SliderFloat("Cloud Layer Thickness", &cloudSettings_.thickness, 4.0F, 240.0F, "%.1f m");
+      ImGui::SliderFloat("Wind Speed", &cloudSettings_.windSpeed, 0.0F, 30.0F, "%.2f m/s");
+      ImGui::SliderFloat2("Wind Direction", &cloudSettings_.windDirection.x, -1.0F, 1.0F, "%.2f");
+      ImGui::SliderFloat("3D Detail Scale", &cloudSettings_.detailScale, 0.2F, 4.0F, "%.2f");
+      ImGui::SliderFloat("Silver Lining", &cloudSettings_.silverLining, 0.0F, 2.0F, "%.2f");
+      ImGui::SliderFloat("Ambient Cloud Light", &cloudSettings_.ambientMultiplier, 0.0F, 3.0F, "%.2f");
+      ImGui::EndDisabled();
+      cloudSettings_ = render::sanitizeCloudSettings(cloudSettings_);
+      ImGui::Separator();
+      ImGui::TextWrapped("The sky is raymarched through a 3D density field. Quality presets adjust view/light steps; clouds self-shadow along the sun direction and composite in HDR.");
+      if (ImGui::Button("RESET CLOUD SETTINGS")) cloudSettings_ = render::VolumetricCloudSettings{};
+      if (ImGui::Button("SAVE CLOUD SETTINGS")) saveProjectSettings();
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("EFFECTS")) {
