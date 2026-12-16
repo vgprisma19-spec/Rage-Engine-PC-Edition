@@ -701,7 +701,7 @@ bool Scene::importModel(const std::filesystem::path& path, std::string* error) {
 
         if (sourceMesh->mMaterialIndex < imported->mNumMaterials && meshEntity.material) {
           const aiMaterial* sourceMaterial = imported->mMaterials[sourceMesh->mMaterialIndex];
-          aiColor4D baseColor;
+          aiColor4D baseColor(0.78F, 0.80F, 0.86F, 1.0F);
           if (aiGetMaterialColor(sourceMaterial, AI_MATKEY_BASE_COLOR, &baseColor) != AI_SUCCESS) {
             aiGetMaterialColor(sourceMaterial, AI_MATKEY_COLOR_DIFFUSE, &baseColor);
           }
