@@ -2,6 +2,7 @@
 #include "scripting/ScriptSystem.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
