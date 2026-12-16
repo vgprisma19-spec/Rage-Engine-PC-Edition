@@ -2542,6 +2542,10 @@ void VulkanContext::cleanupScreenSpaceResources() {
     frame = {};
   }
   screenSpaceFrames_.clear();
+  hasSsgiHistory_ = false;
+  previousSsgiHistoryImageIndex_ = 0U;
+  previousViewProjection_ = glm::mat4(1.0F);
+  previousViewportUvTransform_ = glm::vec4(0.0F, 0.0F, 1.0F, 1.0F);
 
   // Destroy Hi-Z descriptors before their source depth sampler and before the
   // shared render pass that owns their per-mip framebuffers.
@@ -3874,6 +3878,22 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
   submitInfo.pSignalSemaphores = &renderFinishedSemaphores_[currentFrame_];
   if (!checkVk(vkQueueSubmit(graphicsQueue_, 1, &submitInfo, inFlightFences_[currentFrame_]),
                "vkQueueSubmit")) return false;
+
+  // Publish this frame as the next temporal SSGI source. Queue submission order
+  // guarantees that the following frame reads these images after this write.
+  previousSsgiHistoryImageIndex_ = imageIndex;
+  previousViewProjection_ = camera_.viewProjection(std::max(viewportAspect, 0.01F));
+  const float historyWidth = static_cast<float>(swapchainExtent_.width);
+  const float historyHeight = static_cast<float>(swapchainExtent_.height);
+  previousViewportUvTransform_ = {
+    std::clamp(viewportRect.x / std::max(historyWidth, 1.0F), 0.0F, 1.0F),
+    std::clamp(viewportRect.y / std::max(historyHeight, 1.0F), 0.0F, 1.0F),
+    std::clamp(viewportRect.z / std::max(historyWidth, 1.0F), 0.0F, 1.0F),
+    std::clamp(viewportRect.w / std::max(historyHeight, 1.0F), 0.0F, 1.0F)
+  };
+  hasSsgiHistory_ = screenSpaceSettings_.indirectLightingEnabled &&
+                    screenSpaceSettings_.indirectStrength > 0.0F;
+  ++screenSpaceFrameIndex_;
 
   VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
   presentInfo.waitSemaphoreCount = 1;
