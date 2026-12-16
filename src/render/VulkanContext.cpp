@@ -102,10 +102,10 @@ struct TransformPushConstants {
 
 struct alignas(16) SkyPushConstants {
   glm::mat4 inverseViewProjection{1.0F};
-  glm::vec4 cameraPosition{0.0F};
   glm::vec4 cloudSettings{1.0F, 0.56F, 0.82F, 34.0F};
   glm::vec4 cloudMotion{42.0F, 1.3F, 0.68F, 1.0F};
   glm::vec4 cloudLighting{40.0F, 4.0F, 0.42F, 0.0F};
+  glm::vec4 cloudExtra{1.0F, 0.0F, 0.0F, 0.0F};
 };
 static_assert(sizeof(SkyPushConstants) == 128,
               "Sky push constants must fit the Vulkan 128-byte minimum and match the cloud shader.");
@@ -3458,7 +3458,6 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
       const VkDescriptorSet skySet = skyUniform->second.descriptorSets[currentFrame_];
       SkyPushConstants skyData;
       skyData.inverseViewProjection = glm::inverse(viewProjection);
-      skyData.cameraPosition = glm::vec4(camera_.position(), 1.0F);
       const auto clouds = render::sanitizeCloudSettings(cloudSettings);
       skyData.cloudSettings = {
         clouds.enabled ? 1.0F : 0.0F, clouds.coverage, clouds.density, clouds.baseAltitude
@@ -3473,6 +3472,7 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
         static_cast<float>(clouds.viewSteps), static_cast<float>(clouds.lightSteps),
         clouds.silverLining, std::max(elapsedSeconds, 0.0F)
       };
+      skyData.cloudExtra = {clouds.ambientMultiplier, 0.0F, 0.0F, 0.0F};
       vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
       vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
                               skyPipelineLayout_, 0, 1, &skySet, 0, nullptr);
