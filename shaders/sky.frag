@@ -15,7 +15,6 @@ layout(set = 0, binding = 7) uniform samplerCube environmentMap;
 
 layout(push_constant) uniform SkyPushConstants {
   mat4 inverseViewProjection;
-  vec4 cameraPosition;
   vec4 cloudSettings; // enabled, coverage, density, base altitude
   vec4 cloudMotion;   // thickness, wind x, wind z, detail scale
   vec4 cloudLighting; // view steps, light steps, silver lining, time
@@ -45,25 +44,6 @@ float noise3(vec3 p) {
     mix(mix(n001,n101,f.x),mix(n011,n111,f.x),f.y),f.z);
 }
 
-float worley3(vec3 p) {
-  vec3 cell = floor(p);
-  vec3 local = fract(p);
-  float nearest = 2.0;
-  for (int z=-1; z<=1; ++z) {
-    for (int y=-1; y<=1; ++y) {
-      for (int x=-1; x<=1; ++x) {
-        vec3 offset = vec3(float(x),float(y),float(z));
-        vec3 feature = offset + vec3(
-          hash31(cell+offset+vec3(13.1,2.7,9.2)),
-          hash31(cell+offset+vec3(3.4,17.8,5.1)),
-          hash31(cell+offset+vec3(8.8,6.2,21.5)));
-        nearest = min(nearest, length(local-feature));
-      }
-    }
-  }
-  return clamp(nearest * 0.9, 0.0, 1.0);
-}
-
 float cloudHeightProfile(float h) {
   float base = smoothstep(0.015, 0.19, h);
   float top = 1.0 - smoothstep(0.70, 1.0, h);
@@ -72,7 +52,7 @@ float cloudHeightProfile(float h) {
   return clamp(base * top * topBulge, 0.0, 1.0);
 }
 
-float cloudDensityAt(vec3 worldPosition, float timeSeconds) {
+float cloudDensityAt(vec3 worldPosition, float timeSeconds, bool useDetail) {
   float baseAltitude = sky.cloudSettings.w;
   float thickness = max(sky.cloudMotion.x, 1.0);
   float h = (worldPosition.y - baseAltitude) / thickness;
@@ -82,15 +62,9 @@ float cloudDensityAt(vec3 worldPosition, float timeSeconds) {
   vec3 q = vec3(worldPosition.xz * 0.0011 + wind, h);
   float detailScale = max(sky.cloudMotion.w, 0.2);
 
-  // Large billows, correlated domain warp, then higher-frequency cellular erosion.
-  vec3 warp = vec3(
-    noise3(q * vec3(5.2,3.8,5.2) + vec3(1.7,7.1,2.6)),
-    noise3(q * vec3(5.2,3.8,5.2) + vec3(8.2,3.4,9.3)),
-    noise3(q * vec3(5.2,3.8,5.2) + vec3(4.4,11.8,6.2))
-  ) - 0.5;
-  q += warp * vec3(0.48,0.18,0.48);
-  float billow = noise3(q * vec3(8.0,5.4,8.0) + vec3(0.1,3.3,1.4));
+  // Two-scale 3D value noise gives broad billows with affordable fine erosion.
   float lowFrequency = noise3(q * vec3(3.2,2.5,3.2) + vec3(7.5,1.2,4.8));
+  float billow = noise3(q * vec3(8.0,5.4,8.0) + vec3(0.1,3.3,1.4));
   float shape = billow * 0.70 + lowFrequency * 0.30;
 
   float coverage = clamp(sky.cloudSettings.y, 0.0, 1.0);
@@ -98,10 +72,14 @@ float cloudDensityAt(vec3 worldPosition, float timeSeconds) {
   float broadShape = smoothstep(threshold - 0.12, threshold + 0.12, shape);
   if (broadShape <= 0.001) return 0.0;
 
-  float cellular = worley3(q * vec3(23.0,14.0,23.0) * detailScale);
-  float fineNoise = noise3(q * vec3(34.0,20.0,34.0) * detailScale);
-  float erosion = (1.0 - cellular) * 0.16 + fineNoise * 0.085;
-  float carved = smoothstep(0.06, 0.88, broadShape - erosion);
+  float carved = broadShape;
+  if (useDetail) {
+    vec3 detailPosition = q * vec3(26.0,15.0,26.0) * detailScale;
+    float fineNoise = noise3(detailPosition);
+    float edgeNoise = noise3(detailPosition * 0.56 + vec3(4.7,2.2,8.3));
+    float erosion = (1.0 - fineNoise) * 0.12 + edgeNoise * 0.09;
+    carved = smoothstep(0.06, 0.88, broadShape - erosion);
+  }
   float vertical = cloudHeightProfile(h);
   return clamp(carved * vertical * sky.cloudSettings.z, 0.0, 2.0);
 }
@@ -145,7 +123,7 @@ vec3 integrateVolumetricCloud(vec3 origin, vec3 rayDirection, vec3 skyRadiance,
   for (int i=0; i<56; ++i) {
     if (i >= viewSteps || t > endDistance || transmittance < 0.015) break;
     vec3 samplePosition = origin + rayDirection * t;
-    float density = cloudDensityAt(samplePosition, sky.cloudLighting.w);
+    float density = cloudDensityAt(samplePosition, sky.cloudLighting.w, true);
     if (density > 0.004) {
       // Sun-cone integration: opacity accumulated along the same 3D field
       // produces internal self-shadowing and a soft, volumetric terminator.
@@ -155,7 +133,7 @@ vec3 integrateVolumetricCloud(vec3 origin, vec3 rayDirection, vec3 skyRadiance,
       for (int j=0; j<6; ++j) {
         if (j >= lightSteps) break;
         vec3 lightPosition = samplePosition + sunDirection * (sunStep * (float(j) + 0.55));
-        float lightDensity = cloudDensityAt(lightPosition, sky.cloudLighting.w);
+        float lightDensity = cloudDensityAt(lightPosition, sky.cloudLighting.w, false);
         sunOpticalDepth += lightDensity * sunStep * 0.0037;
         if (sunOpticalDepth > 7.0) break;
       }
@@ -170,7 +148,7 @@ vec3 integrateVolumetricCloud(vec3 origin, vec3 rayDirection, vec3 skyRadiance,
                                  silver * max(sky.cloudLighting.z,0.0) * 1.8 +
                                  powder * 0.16);
       vec3 cloudColor = ambient + direct;
-      float extinction = density * 0.0034;
+      float extinction = density * 0.030;
       float alpha = 1.0 - exp(-extinction * stepLength);
       cloudRadiance += transmittance * alpha * cloudColor;
       transmittance *= (1.0 - alpha);
