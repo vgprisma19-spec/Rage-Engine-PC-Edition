@@ -254,6 +254,17 @@ if(BUILD_TESTING)
  endif()
  add_test(NAME rage_cloud_noise_asset_validation COMMAND rage_cloud_noise_tests)
 
+ add_executable(rage_script_runtime_tests
+  tests/ScriptRuntimeTests.cpp
+  src/scripting/ScriptSystem.cpp
+  src/scene/Scene.cpp)
+ target_include_directories(rage_script_runtime_tests PRIVATE src)
+ target_link_libraries(rage_script_runtime_tests PRIVATE glm::glm nlohmann_json::nlohmann_json assimp::assimp rage_lua)
+ if(MSVC)
+  target_compile_options(rage_script_runtime_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_lua_entity_script_runtime COMMAND rage_script_runtime_tests)
+
  add_executable(rage_foundation_tests
   tests/EngineFoundationTests.cpp
   src/core/Time.cpp src/core/JobSystem.cpp src/core/InputReplay.cpp
