@@ -160,13 +160,17 @@ struct alignas(16) DrawUniformData {
   glm::vec4 shadowCascadeTexelWorldSize{0.0F};
   glm::vec4 shadowSettings{0.10F, 0.0007F, 0.35F, 0.0F};
   glm::vec4 surfaceParams{0.0F, 0.1F, 0.0F, 0.0F}; // clearcoat, coat roughness, wetness, dust
+  glm::vec4 shadowFilterSettings{1.0F, 2.0F, 4.0F, 16.0F}; // filter, PCF radius, PCSS light size, blocker samples
+  glm::vec4 shadowQualitySettings{16.0F, 0.0F, 0.0F, 0.0F}; // PCSS filter samples
 };
-static_assert(sizeof(DrawUniformData) == 496,
+static_assert(sizeof(DrawUniformData) == 528,
               "Draw uniform block must match std140 shader layout.");
 static_assert(offsetof(DrawUniformData, shadowCascadeSplits) == 432 &&
               offsetof(DrawUniformData, shadowCascadeTexelWorldSize) == 448 &&
               offsetof(DrawUniformData, shadowSettings) == 464 &&
-              offsetof(DrawUniformData, surfaceParams) == 480,
+              offsetof(DrawUniformData, surfaceParams) == 480 &&
+              offsetof(DrawUniformData, shadowFilterSettings) == 496 &&
+              offsetof(DrawUniformData, shadowQualitySettings) == 512,
               "Shadow uniform fields must match the GLSL std140 layout.");
 
 struct SwapchainSupport {
@@ -1565,6 +1569,15 @@ bool VulkanContext::updateDrawUniform(const RenderInstance& instance,
   data.shadowSettings = {shadowSettings_.cascadeBlend, shadowSettings_.depthBias,
                          shadowSettings_.normalBias,
                          shadowSettings_.debugCascadeColors ? 1.0F : 0.0F};
+  data.shadowFilterSettings = {
+    static_cast<float>(shadowSettings_.filter),
+    static_cast<float>(shadowSettings_.pcfRadius),
+    shadowSettings_.pcssLightSize,
+    static_cast<float>(shadowSettings_.pcssBlockerSamples)
+  };
+  data.shadowQualitySettings = {
+    static_cast<float>(shadowSettings_.pcssFilterSamples), 0.0F, 0.0F, 0.0F
+  };
 
   void* mapped = nullptr;
   if (!checkVk(vkMapMemory(device_, found->second.memories[frameIndex], 0,
@@ -2752,6 +2765,28 @@ bool VulkanContext::createShadowResources() {
 
 
 
+bool VulkanContext::refreshShadowDescriptors() {
+  if (device_ == VK_NULL_HANDLE || shadowSampler_ == VK_NULL_HANDLE ||
+      shadowImageView_ == VK_NULL_HANDLE) return false;
+  VkDescriptorImageInfo imageInfo{};
+  imageInfo.sampler = shadowSampler_;
+  imageInfo.imageView = shadowImageView_;
+  imageInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+  for (const auto& [entityId, resources] : drawUniformResources_) {
+    (void)entityId;
+    for (const auto descriptorSet : resources.descriptorSets) {
+      VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+      write.dstSet = descriptorSet;
+      write.dstBinding = 1;
+      write.descriptorCount = 1;
+      write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      write.pImageInfo = &imageInfo;
+      vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    }
+  }
+  return true;
+}
+
 bool VulkanContext::createShadowRenderPass() {
   VkAttachmentDescription attachment{};
   attachment.format = depthFormat_; attachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -3704,13 +3739,25 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
                               const render::ShadowSettings& shadowSettings,
                               const render::ScreenSpaceSettings& screenSpaceSettings) {
   if (!initialized_) return false;
-  shadowSettings_.maxDistance = render::sanitizeShadowDistance(shadowSettings.maxDistance);
-  shadowSettings_.splitLambda = render::sanitizeShadowSplitLambda(shadowSettings.splitLambda);
-  shadowSettings_.cascadeBlend = render::sanitizeShadowCascadeBlend(shadowSettings.cascadeBlend);
-  shadowSettings_.depthBias = render::sanitizeShadowDepthBias(shadowSettings.depthBias);
-  shadowSettings_.normalBias = render::sanitizeShadowNormalBias(shadowSettings.normalBias);
-  shadowSettings_.debugCascadeColors = shadowSettings.debugCascadeColors;
+  shadowSettings_ = render::sanitizeShadowSettings(shadowSettings);
   screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings);
+
+  const std::uint32_t requestedShadowResolution =
+    render::shadowResolutionForQuality(shadowSettings_);
+  if (requestedShadowResolution != shadowExtent_.width ||
+      requestedShadowResolution != shadowExtent_.height) {
+    if (!checkVk(vkDeviceWaitIdle(device_), "vkDeviceWaitIdle(shadow quality change)")) return false;
+    cleanupShadowResources();
+    shadowExtent_ = {requestedShadowResolution, requestedShadowResolution};
+    if (!createShadowResources() || !createShadowRenderPass() ||
+        !createShadowFramebuffer() || !createShadowPipeline() ||
+        !refreshShadowDescriptors()) {
+      std::cerr << "Failed to rebuild directional shadow resources at "
+                << requestedShadowResolution << "x" << requestedShadowResolution
+                << ". Rendering is stopped rather than using stale descriptors.\\n";
+      return false;
+    }
+  }
 
   glm::vec3 lightDirection = instances.empty()
     ? glm::vec3(-0.4F, -1.0F, -0.3F)
@@ -3770,8 +3817,42 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
     stableLightView[3][0] += snappedX - centerInLightSpace.x;
     stableLightView[3][1] += snappedY - centerInLightSpace.y;
 
+    // Fit the depth interval to both this camera slice and every shadow caster
+    // whose conservative world-space bounds can overlap the cascade in light XY.
+    float minLightDepth = std::numeric_limits<float>::max();
+    float maxLightDepth = 0.0F;
+    for (const auto& corner : frustumCorners) {
+      const glm::vec4 lightCorner = stableLightView * glm::vec4(corner, 1.0F);
+      const float depth = -lightCorner.z;
+      minLightDepth = std::min(minLightDepth, depth);
+      maxLightDepth = std::max(maxLightDepth, depth);
+    }
+    for (const auto& instance : instances) {
+      if (!instance.castShadows || !instance.directionalLight.castShadows) continue;
+      glm::vec3 localCenter{0.0F};
+      float localRadius = 1.7320508F;
+      if (instance.mesh) {
+        localCenter = (instance.mesh->boundsMin + instance.mesh->boundsMax) * 0.5F;
+        localRadius = glm::length((instance.mesh->boundsMax - instance.mesh->boundsMin) * 0.5F);
+      }
+      const glm::vec3 worldCenter = glm::vec3(instance.model * glm::vec4(localCenter, 1.0F));
+      const float scaleX = glm::length(glm::vec3(instance.model[0]));
+      const float scaleY = glm::length(glm::vec3(instance.model[1]));
+      const float scaleZ = glm::length(glm::vec3(instance.model[2]));
+      const float worldRadius = localRadius * std::max({scaleX, scaleY, scaleZ});
+      const glm::vec4 lightCenter = stableLightView * glm::vec4(worldCenter, 1.0F);
+      if (std::abs(lightCenter.x) > radius + worldRadius ||
+          std::abs(lightCenter.y) > radius + worldRadius) continue;
+      const float depth = -lightCenter.z;
+      if (depth + worldRadius <= 0.0F) continue;
+      minLightDepth = std::min(minLightDepth, std::max(0.01F, depth - worldRadius));
+      maxLightDepth = std::max(maxLightDepth, depth + worldRadius);
+    }
+    const float depthPadding = std::max(1.0F, radius * 0.08F);
+    const float lightNear = std::max(0.01F, minLightDepth - depthPadding);
+    const float lightFar = std::max(lightNear + 1.0F, maxLightDepth + depthPadding);
     glm::mat4 lightProjection = glm::ortho(-radius, radius, -radius, radius,
-                                           0.1F, radius * 5.0F);
+                                           lightNear, lightFar);
     lightProjection[1][1] *= -1.0F;
     shadowViewProjections_[cascade] = lightProjection * stableLightView;
   }
