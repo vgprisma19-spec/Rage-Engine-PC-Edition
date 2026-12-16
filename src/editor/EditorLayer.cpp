@@ -22,6 +22,9 @@
 #include <optional>
 #include <string_view>
 #include <utility>
+#include <fstream>
+#include <nlohmann/json.hpp>
+#include <shlobj.h>
 
 namespace rage {
 namespace {
@@ -370,6 +373,47 @@ std::optional<std::filesystem::path> chooseEnvironmentHdrFile() {
   return std::filesystem::path(filename.data());
 }
 
+std::optional<std::filesystem::path> chooseProjectManifestFile() {
+  std::array<wchar_t, 32768> filename{};
+  const wchar_t filter[] = L"RAGE Project (RAGEProject.json)\\0RAGEProject.json\\0JSON files (*.json)\\0*.json\\0\\0";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.lpstrFilter = filter;
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.lpstrTitle = L"Open a RAGE project";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+  return std::filesystem::path(filename.data());
+}
+
+std::optional<std::filesystem::path> chooseProjectParentFolder() {
+  BROWSEINFOW info{};
+  info.lpszTitle = L"Choose where RAGE should create the project";
+  info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&info);
+  if (!selected) return std::nullopt;
+  std::array<wchar_t, MAX_PATH> folder{};
+  const bool ok = SHGetPathFromIDListW(selected, folder.data()) == TRUE;
+  CoTaskMemFree(selected);
+  if (!ok) return std::nullopt;
+  return std::filesystem::path(folder.data());
+}
+
+std::optional<std::filesystem::path> chooseWaveFile() {
+  std::array<wchar_t, 32768> filename{};
+  const wchar_t filter[] = L"WAV audio (*.wav)\\0*.wav\\0All files (*.*)\\0*.*\\0\\0";
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.lpstrFilter = filter;
+  dialog.lpstrFile = filename.data();
+  dialog.nMaxFile = static_cast<DWORD>(filename.size());
+  dialog.lpstrTitle = L"Import a WAV audio asset";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR;
+  if (!GetOpenFileNameW(&dialog)) return std::nullopt;
+  return std::filesystem::path(filename.data());
+}
+
 struct GizmoAxisVisual {
   glm::vec3 worldAxis{0.0F};
   ImVec2 end{0.0F, 0.0F};
@@ -381,27 +425,36 @@ struct GizmoAxisVisual {
 
 bool EditorLayer::initialize() {
   if (initialized_) return true;
-  try {
-    for (const auto* path : {
-      "Assets/Scenes", "Assets/Meshes", "Assets/Materials", "Assets/Textures",
-      "Assets/Shaders", "Assets/Audio", "Assets/Atmosphere", "Assets/Models",
-      "Assets/Scripts", "Assets/Presets", "Assets/Environment"
-    }) {
-      std::filesystem::create_directories(path);
-    }
-  } catch (const std::filesystem::filesystem_error&) {
-    statusMessage_ = "Could not create Assets folders";
-    return false;
-  }
   setTheme();
+  const char* profile = std::getenv("USERPROFILE");
+  const std::filesystem::path defaultRoot = profile && *profile
+    ? std::filesystem::path(profile) / "Documents" / "RAGE Projects"
+    : std::filesystem::current_path() / "RAGE Projects";
+  const std::string defaultPath = defaultRoot.string();
+  std::copy_n(defaultPath.c_str(), std::min(defaultPath.size(), newProjectLocation_.size() - 1U),
+              newProjectLocation_.data());
+  const char defaultName[] = "MyFirstGame";
+  std::copy_n(defaultName, sizeof(defaultName), newProjectName_.data());
+  loadRecentProjects();
+  projectManagerOpen_ = true;
+  projectLoaded_ = false;
   initialized_ = true;
   return true;
 }
 
-void EditorLayer::render(Scene& scene, const Camera& camera) {
+void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio) {
   if (!initialized_) return;
+  ImGui::GetIO().FontGlobalScale = uiScale_;
   const ImGuiIO& io = ImGui::GetIO();
   const ImVec2 display = io.DisplaySize;
+  if (projectManagerOpen_ || !projectLoaded_) {
+    viewportRect_ = glm::vec4(0.0F);
+    viewportHovered_ = false;
+    viewportAspect_ = display.x / std::max(display.y, 1.0F);
+    renderProjectManager(scene);
+    ImGui::Render();
+    return;
+  }
 
   if (!io.WantCaptureKeyboard && !io.WantTextInput && io.KeyCtrl) {
     const bool undoPressed = ImGui::IsKeyPressed(ImGuiKey_Z, false) && !io.KeyShift;
@@ -449,7 +502,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera) {
   }
 
   renderToolbar(scene);
-  renderHierarchy(scene, left, viewportHeight);
+  renderHierarchy(scene, audio, left, viewportHeight);
   renderInspector(scene, right, viewportHeight, display.x - right);
   renderViewport(scene, camera, left, top, viewportWidth, viewportHeight);
   renderContentBrowser(scene, left, display.y - bottom, viewportWidth, bottom);
