@@ -446,7 +446,7 @@ bool EditorLayer::initialize() {
   return true;
 }
 
-void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio) {
+void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio, ScriptSystem& scripts) {
   if (!initialized_) return;
   ImGui::GetIO().FontGlobalScale = uiScale_;
   const ImGuiIO& io = ImGui::GetIO();
@@ -507,11 +507,12 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio)
   }
 
   renderToolbar(scene, audio);
-  renderHierarchy(scene, audio, left, viewportHeight);
+  renderHierarchy(scene, audio, scripts, left, viewportHeight);
   renderInspector(scene, right, viewportHeight, display.x - right);
   renderViewport(scene, camera, left, top, viewportWidth, viewportHeight);
   renderContentBrowser(scene, left, display.y - bottom, viewportWidth, bottom);
   if (uiDesignerVisible_) renderUiDesigner();
+  if (scriptEditorVisible_) renderScriptEditor();
   ImGui::Render();
 }
 
@@ -897,7 +898,7 @@ void EditorLayer::renderToolbar(Scene& scene, AudioSystem& audio) {
   ImGui::End();
 }
 
-void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, float width, float height) {
+void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, ScriptSystem& scripts, float width, float height) {
   ImGui::SetNextWindowPos({0.0F, 44.0F}, ImGuiCond_FirstUseEver);
   ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::Begin("Workspace", nullptr, Panel);
