@@ -3969,7 +3969,8 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
 
   if (!checkVk(vkResetFences(device_, 1, &inFlightFences_[currentFrame_]), "vkResetFences")) return false;
   if (!checkVk(vkResetCommandBuffer(commandBuffers_[currentFrame_], 0), "vkResetCommandBuffer")) return false;
-  if (!recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewportAspect, viewportRect, instances, exposureEv)) return false;
+  if (!recordCommandBuffer(commandBuffers_[currentFrame_], imageIndex, viewportAspect, viewportRect,
+                           instances, exposureEv, safeCloudSettings, elapsedSeconds)) return false;
 
   const VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
   VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
