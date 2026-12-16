@@ -40,7 +40,7 @@ std::shared_ptr<MeshGeometry> createPrimitiveGeometry(PrimitiveType type) {
   const int f[6][4]={{4,5,6,7},{1,0,3,2},{0,4,7,3},{5,1,2,6},{3,7,6,2},{0,1,5,4}};
   for(const auto& face:f)addQuad(*g,p[face[0]],p[face[1]],p[face[2]],p[face[3]]);
  } else if(type==PrimitiveType::Plane) {
-  addQuad(*g,{-1,0,-1},{1,0,-1},{1,0,1},{-1,0,1});
+  addQuad(*g,{-1,0,-1},{-1,0,1},{1,0,1},{1,0,-1});
  } else if(type==PrimitiveType::UvSphere) {
   constexpr int rings=20,sectors=32;
   for(int y=0;y<rings;++y)for(int x=0;x<sectors;++x){
