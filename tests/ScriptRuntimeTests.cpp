@@ -36,6 +36,7 @@ int main() {
     entity.script.emplace();
     entity.script->assetPath=scriptPath.string();
     entity.script->enabled=true;
+    entity.rigidBody.emplace();
 
     rage::ScriptSystem scripts;
     scripts.synchronize(scene);
@@ -44,6 +45,11 @@ int main() {
       throw std::runtime_error(status?status->lastError:"Lua script wasn't loaded.");
     if(std::abs(scene.findEntity(entityId)->transform.position.x-1.0F)>1.0e-4F)
       throw std::runtime_error("Lua on_create did not update its entity.");
+    if(std::abs(scene.findEntity(entityId)->transform.scale.x-2.0F)>1.0e-4F ||
+       scene.findEntity(entityId)->visible)
+      throw std::runtime_error("Lua scale or visibility API failed.");
+    if(std::abs(scene.findEntity(entityId)->rigidBody->velocity.x-2.0F)>1.0e-4F)
+      throw std::runtime_error("Lua Rigidbody impulse API failed.");
 
     scripts.update(0.25F,scene);
     if(std::abs(scene.findEntity(entityId)->transform.position.x-1.25F)>1.0e-4F)
