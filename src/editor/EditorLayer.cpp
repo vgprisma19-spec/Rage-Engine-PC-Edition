@@ -869,13 +869,20 @@ void EditorLayer::renderToolbar(Scene& scene) {
   ImGui::SameLine();
   if (ImGui::Button("Load Scene")) loadScene(scene);
   ImGui::SameLine();
+  if (ImGui::Button("Project Manager")) {
+    saveScene(scene);
+    saveProjectSettings();
+    projectManagerOpen_ = true;
+    projectLoaded_ = false;
+  }
+  ImGui::SameLine();
   ImGui::TextDisabled("| %s", scenePath_.c_str());
   ImGui::SameLine(display.x - 210.0F);
   ImGui::TextDisabled("VULKAN | PC WORKSPACE");
   ImGui::End();
 }
 
-void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
+void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, float width, float height) {
   ImGui::SetNextWindowPos({0.0F, 44.0F});
   ImGui::SetNextWindowSize({width, height});
   ImGui::Begin("Workspace", nullptr, Panel);
@@ -1039,15 +1046,119 @@ void EditorLayer::renderHierarchy(Scene& scene, float width, float height) {
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("EFFECTS")) {
-      ImGui::TextWrapped("Post-processing and scene effects are not implemented yet.");
+      ImGui::TextDisabled("REAL-TIME SCREEN-SPACE EFFECTS");
+      ImGui::Checkbox("Screen Space Reflections (SSR)", &screenSpaceSettings_.reflectionsEnabled);
+      ImGui::BeginDisabled(!screenSpaceSettings_.reflectionsEnabled);
+      ImGui::SliderFloat("SSR Distance", &screenSpaceSettings_.reflectionMaxDistance, 2.0F, 200.0F, "%.0f m");
+      ImGui::SliderFloat("SSR Thickness", &screenSpaceSettings_.reflectionThickness, 0.01F, 1.0F, "%.2f");
+      ImGui::SliderFloat("SSR Strength", &screenSpaceSettings_.reflectionStrength, 0.0F, 2.0F, "%.2f");
+      ImGui::EndDisabled();
+      ImGui::Separator();
+      ImGui::Checkbox("Screen Space Indirect Lighting (SSGI)", &screenSpaceSettings_.indirectLightingEnabled);
+      ImGui::BeginDisabled(!screenSpaceSettings_.indirectLightingEnabled);
+      ImGui::SliderFloat("SSGI Radius", &screenSpaceSettings_.indirectRadiusPixels, 8.0F, 128.0F, "%.0f px");
+      ImGui::SliderFloat("SSGI Strength", &screenSpaceSettings_.indirectStrength, 0.0F, 2.0F, "%.2f");
+      ImGui::SliderFloat("SSGI Temporal History", &screenSpaceSettings_.indirectHistoryWeight, 0.0F, 0.95F, "%.2f");
+      ImGui::EndDisabled();
+      ImGui::Separator();
+      ImGui::TextDisabled("HDR DISPLAY");
+      ImGui::SliderFloat("Exposure EV", &exposureEv_, -5.0F, 5.0F, "%.2f");
+      if (ImGui::Button("Reset Effects")) {
+        screenSpaceSettings_ = render::ScreenSpaceSettings{};
+        exposureEv_ = 0.0F;
+      }
+      ImGui::TextWrapped("SSR and SSGI are raster screen-space effects. Their current implementation does not require hardware ray tracing.");
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("AUDIO")) {
-      ImGui::TextWrapped("Audio sources and mixing tools are planned for PC.");
+      ImGui::TextDisabled("PROJECT AUDIO ASSETS");
+      ImGui::TextWrapped("Import WAV files into this project's Assets/Audio folder, audition them, and control the preview channel.");
+      if (ImGui::Button("IMPORT WAV...")) {
+        if (const auto selectedFile = chooseWaveFile()) {
+          try {
+            const auto audioFolder = activeProjectPath_ / "Assets" / "Audio";
+            std::filesystem::create_directories(audioFolder);
+            auto destination = audioFolder / selectedFile->filename();
+            std::error_code pathError;
+            const auto sourceCanonical = std::filesystem::weakly_canonical(*selectedFile, pathError);
+            pathError.clear();
+            const auto destinationCanonical = std::filesystem::weakly_canonical(destination, pathError);
+            const bool sameFile = !pathError && sourceCanonical == destinationCanonical;
+            if (!sameFile && std::filesystem::exists(destination)) {
+              const auto stem = selectedFile->stem().string();
+              const auto extension = selectedFile->extension().string();
+              unsigned int suffix = 1;
+              do {
+                destination = audioFolder / (stem + "_" + std::to_string(suffix++) + extension);
+              } while (std::filesystem::exists(destination));
+            }
+            if (!sameFile) {
+              std::filesystem::copy_file(*selectedFile, destination, std::filesystem::copy_options::none);
+            }
+            audioPreviewPath_ = destination.string();
+            statusMessage_ = "Imported audio asset " + destination.filename().string();
+          } catch (const std::exception& exception) {
+            statusMessage_ = "Audio import failed: " + std::string(exception.what());
+          }
+        }
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("CHOOSE WAV...")) {
+        if (const auto selectedFile = chooseWaveFile()) audioPreviewPath_ = selectedFile->string();
+      }
+      ImGui::Separator();
+      ImGui::TextWrapped("Preview: %s", audioPreviewPath_.empty() ? "No WAV selected" : audioPreviewPath_.c_str());
+      ImGui::Checkbox("Loop Preview", &audioLooping_);
+      if (ImGui::Button("PLAY", {82.0F, 28.0F})) {
+        std::string audioError;
+        if (audioPreviewPath_.empty()) statusMessage_ = "Choose or import a WAV file first.";
+        else if (audio.playWave(audioPreviewPath_, audioLooping_, audioPreviewVolume_, &audioError))
+          statusMessage_ = "Playing " + std::filesystem::path(audioPreviewPath_).filename().string();
+        else statusMessage_ = "Audio preview failed: " + audioError;
+      }
+      ImGui::SameLine();
+      if (audio.isPaused()) {
+        if (ImGui::Button("RESUME", {82.0F, 28.0F})) {
+          std::string audioError;
+          if (!audio.resume(&audioError)) statusMessage_ = audioError;
+        }
+      } else {
+        if (ImGui::Button("PAUSE", {82.0F, 28.0F})) {
+          std::string audioError;
+          if (!audio.pause(&audioError)) statusMessage_ = audioError;
+        }
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("STOP", {82.0F, 28.0F})) {
+        audio.stop();
+        statusMessage_ = "Audio preview stopped.";
+      }
+      if (ImGui::SliderFloat("Preview Volume", &audioPreviewVolume_, 0.0F, 1.0F, "%.2f")) {
+        std::string audioError;
+        if (!audio.setVolume(audioPreviewVolume_, &audioError)) statusMessage_ = audioError;
+      }
+      ImGui::TextDisabled("Backend: Windows MCI | WAV preview channel");
       ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("CONFIG")) {
-      ImGui::TextWrapped("Project and graphics settings will be added here.");
+      ImGui::TextDisabled("PROJECT AND EDITOR CONFIGURATION");
+      ImGui::TextWrapped("Project: %s", activeProjectPath_.string().c_str());
+      ImGui::SliderFloat("Editor UI Scale", &uiScale_, 0.75F, 1.50F, "%.2f");
+      if (ImGui::SliderFloat("Default Audio Preview Volume", &audioPreviewVolume_, 0.0F, 1.0F, "%.2f")) {
+        std::string audioError;
+        if (!audio.setVolume(audioPreviewVolume_, &audioError)) statusMessage_ = audioError;
+      }
+      ImGui::Separator();
+      ImGui::TextDisabled("Rendering configuration is saved per project, including CSM/PCSS, SSR and SSGI values.");
+      if (ImGui::Button("SAVE PROJECT SETTINGS", {-1.0F, 30.0F})) saveProjectSettings();
+      if (ImGui::Button("OPEN PROJECT MANAGER", {-1.0F, 30.0F})) {
+        saveScene(scene);
+        saveProjectSettings();
+        audio.stop();
+        projectManagerOpen_ = true;
+        projectLoaded_ = false;
+        projectManagerStatus_.clear();
+      }
       ImGui::EndTabItem();
     }
     ImGui::EndTabBar();
@@ -1968,7 +2079,10 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
     ImGui::EndTabBar();
   }
 
-  const auto folder = std::filesystem::path("Assets") / folders[activeAssetTab_];
+  const auto projectAssets = activeProjectPath_.empty()
+    ? std::filesystem::path("Assets")
+    : activeProjectPath_ / "Assets";
+  const auto folder = projectAssets / folders[activeAssetTab_];
   if (activeAssetTab_ == 4) {
     if (ImGui::Button("IMPORT HDR", {112.0F, 27.0F})) {
       const auto selectedFile = chooseEnvironmentHdrFile();
@@ -2089,7 +2203,15 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
 
 void EditorLayer::saveScene(const Scene& scene) {
   std::string error;
-  if (scene.save(scenePath_, &error)) statusMessage_ = "Saved " + scenePath_;
+  try { std::filesystem::create_directories(std::filesystem::path(scenePath_).parent_path()); }
+  catch (const std::filesystem::filesystem_error& exception) {
+    statusMessage_ = "Could not create scene folder: " + std::string(exception.what());
+    return;
+  }
+  if (scene.save(scenePath_, &error)) {
+    statusMessage_ = "Saved " + scenePath_;
+    saveProjectSettings();
+  }
   else statusMessage_ = "Save failed: " + error;
 }
 
