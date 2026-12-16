@@ -1,3 +1,28 @@
+## Desktop project manager, audio, effects and configuration
+
+The desktop application now starts in the project manager rather than creating and opening an implicit scene in the process working directory.
+
+### Project manager
+- Create a project from a name and parent folder, or open an existing `RAGEProject.json` manifest.
+- New projects receive isolated `Assets`, `Config`, `Builds` and `Cache` folders, a manifest, and a startup scene containing a cube and directional light.
+- Recent projects are persisted under the current Windows user profile and reopen with a single click.
+- The editor can return to the project manager after saving the current scene and project settings.
+- Scene and editor settings are written inside the active project rather than into a shared working-directory `Assets` folder.
+
+### Audio workspace
+- WAV import copies assets to the active project's `Assets/Audio` directory and avoids overwriting existing files.
+- WAV previews support play, pause, resume, stop, looping and a volume control using the Windows MCI wave-audio backend.
+- Scope: this is an editor preview channel, not yet a multi-voice or spatial audio runtime for placed Audio Source components.
+
+### Effects workspace
+- Controls are connected to the existing raster SSR and SSGI renderer settings: enable/disable, SSR distance/thickness/strength, SSGI radius/strength/history weight, and HDR exposure.
+- These controls do not claim to add temporal SSR reconstruction or per-object motion-vector reprojection; those remain a separate later milestone.
+
+### Project configuration
+- Editor UI scale and audio preview volume are exposed in the Config tab.
+- The project settings file `Config/EditorSettings.json` stores exposure, shadow quality/filter/PCSS values, SSR/SSGI parameters, UI scale and audio preview volume.
+- The active scene and editor settings are saved when leaving for the project manager and during orderly application shutdown.
+
 ## Shadow system status
 
 The current branch now contains the first complete configurable directional-shadow pass:
