@@ -509,6 +509,349 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio)
   ImGui::Render();
 }
 
+std::filesystem::path EditorLayer::recentProjectsFile() const {
+  const char* appData = std::getenv("APPDATA");
+  const std::filesystem::path root = appData && *appData
+    ? std::filesystem::path(appData) / "RAGE"
+    : std::filesystem::current_path() / ".rage";
+  return root / "recent_projects.txt";
+}
+
+void EditorLayer::loadRecentProjects() {
+  recentProjects_.clear();
+  try {
+    const auto file = recentProjectsFile();
+    if (!std::filesystem::exists(file)) return;
+    std::ifstream input(file, std::ios::binary);
+    std::string line;
+    while (std::getline(input, line)) {
+      if (line.empty()) continue;
+      const std::filesystem::path manifest(line);
+      if (std::filesystem::is_regular_file(manifest) &&
+          std::find(recentProjects_.begin(), recentProjects_.end(), manifest) == recentProjects_.end()) {
+        recentProjects_.push_back(manifest);
+      }
+      if (recentProjects_.size() >= 12U) break;
+    }
+  } catch (const std::filesystem::filesystem_error&) {
+    projectManagerStatus_ = "Some recent project paths could not be read.";
+  }
+}
+
+void EditorLayer::saveRecentProjects() const {
+  try {
+    const auto file = recentProjectsFile();
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    for (const auto& path : recentProjects_) output << path.string() << '\n';
+  } catch (const std::filesystem::filesystem_error&) {
+    // Recent-project persistence is best-effort and must not prevent project opening.
+  }
+}
+
+void EditorLayer::addRecentProject(const std::filesystem::path& manifestPath) {
+  std::error_code error;
+  const auto canonical = std::filesystem::weakly_canonical(manifestPath, error);
+  const auto normalized = error ? std::filesystem::absolute(manifestPath) : canonical;
+  recentProjects_.erase(std::remove(recentProjects_.begin(), recentProjects_.end(), normalized),
+                        recentProjects_.end());
+  recentProjects_.insert(recentProjects_.begin(), normalized);
+  if (recentProjects_.size() > 10U) recentProjects_.resize(10U);
+  saveRecentProjects();
+}
+
+bool EditorLayer::createNewProject(Scene& scene) {
+  const std::string projectName(newProjectName_.data());
+  const std::string location(newProjectLocation_.data());
+  if (projectName.empty() || location.empty()) {
+    projectManagerStatus_ = "Enter a project name and a destination folder.";
+    return false;
+  }
+  if (projectName.find_first_of("<>:\"/\\|?*") != std::string::npos ||
+      projectName == "." || projectName == "..") {
+    projectManagerStatus_ = "Project name contains characters that Windows does not allow in folder names.";
+    return false;
+  }
+
+  try {
+    const auto root = std::filesystem::absolute(std::filesystem::path(location) / projectName);
+    if (std::filesystem::exists(root) && !std::filesystem::is_empty(root)) {
+      projectManagerStatus_ = "The destination already exists and is not empty. Choose another name or folder.";
+      return false;
+    }
+    for (const auto* folder : {
+      "Assets/Scenes", "Assets/Models", "Assets/Meshes", "Assets/Materials",
+      "Assets/Textures", "Assets/Shaders", "Assets/Audio", "Assets/Effects",
+      "Assets/Atmosphere", "Assets/Scripts", "Assets/UI", "Assets/Presets",
+      "Assets/Environment", "Config", "Builds", "Cache"
+    }) std::filesystem::create_directories(root / folder);
+
+    const auto manifest = root / "RAGEProject.json";
+    nlohmann::json project{
+      {"schemaVersion", 1},
+      {"name", projectName},
+      {"engineVersion", "0.20.0"},
+      {"startupScene", "Assets/Scenes/Main.ragescene"}
+    };
+    {
+      std::ofstream output(manifest, std::ios::binary | std::ios::trunc);
+      output << project.dump(2);
+      if (!output) throw std::runtime_error("Could not write RAGEProject.json.");
+    }
+
+    scene.restore(SceneSnapshot{});
+    auto& cube = scene.createEntity("Cube", EntityKind::Mesh);
+    cube.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
+    cube.meshRenderer->assetPath = "builtin://Cube";
+    auto& light = scene.createEntity("Directional Light", EntityKind::DirectionalLight);
+    light.directionalLight->direction = {-0.4F, -1.0F, -0.3F};
+    const auto sceneFile = root / "Assets/Scenes/Main.ragescene";
+    std::string sceneError;
+    if (!scene.save(sceneFile, &sceneError)) {
+      projectManagerStatus_ = "Project folder was created, but its startup scene could not be saved: " + sceneError;
+      return false;
+    }
+    activeProjectPath_ = root;
+    scenePath_ = sceneFile.string();
+    projectLoaded_ = true;
+    projectManagerOpen_ = false;
+    selectedEntity_ = cube.id;
+    selectionInitialized_ = true;
+    undoHistory_.clear();
+    redoHistory_.clear();
+    shadowSettings_ = render::ShadowSettings{};
+    screenSpaceSettings_ = render::ScreenSpaceSettings{};
+    exposureEv_ = 0.0F;
+    uiScale_ = 1.0F;
+    audioPreviewVolume_ = 0.8F;
+    saveProjectSettings();
+    addRecentProject(manifest);
+    projectManagerStatus_.clear();
+    statusMessage_ = "Created project " + projectName;
+    return true;
+  } catch (const std::exception& exception) {
+    projectManagerStatus_ = "Project creation failed: " + std::string(exception.what());
+    return false;
+  }
+}
+
+bool EditorLayer::openProject(Scene& scene, const std::filesystem::path& manifestPath) {
+  try {
+    if (!std::filesystem::is_regular_file(manifestPath)) {
+      projectManagerStatus_ = "Selected file is not a RAGE project manifest.";
+      return false;
+    }
+    std::ifstream input(manifestPath, std::ios::binary);
+    nlohmann::json project;
+    input >> project;
+    if (!project.is_object() || !project.contains("startupScene")) {
+      projectManagerStatus_ = "This project manifest is invalid or belongs to an unsupported format.";
+      return false;
+    }
+    const auto root = std::filesystem::absolute(manifestPath.parent_path());
+    const std::string startupScene = project.value("startupScene", std::string("Assets/Scenes/Main.ragescene"));
+    const auto sceneFile = root / std::filesystem::path(startupScene);
+    std::filesystem::create_directories(sceneFile.parent_path());
+    scene.restore(SceneSnapshot{});
+    if (std::filesystem::exists(sceneFile)) {
+      std::string sceneError;
+      if (!scene.load(sceneFile, &sceneError)) {
+        projectManagerStatus_ = "Could not load the startup scene: " + sceneError;
+        return false;
+      }
+    } else {
+      auto& cube = scene.createEntity("Cube", EntityKind::Mesh);
+      cube.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
+      cube.meshRenderer->assetPath = "builtin://Cube";
+      scene.createEntity("Directional Light", EntityKind::DirectionalLight);
+      std::string sceneError;
+      if (!scene.save(sceneFile, &sceneError)) {
+        projectManagerStatus_ = "Startup scene is missing and could not be created: " + sceneError;
+        return false;
+      }
+    }
+    activeProjectPath_ = root;
+    scenePath_ = sceneFile.string();
+    projectLoaded_ = true;
+    projectManagerOpen_ = false;
+    selectedEntity_ = scene.entities().empty() ? 0 : scene.entities().front().id;
+    selectionInitialized_ = true;
+    undoHistory_.clear();
+    redoHistory_.clear();
+    shadowSettings_ = render::ShadowSettings{};
+    screenSpaceSettings_ = render::ScreenSpaceSettings{};
+    exposureEv_ = 0.0F;
+    uiScale_ = 1.0F;
+    audioPreviewVolume_ = 0.8F;
+    loadProjectSettings();
+    addRecentProject(manifestPath);
+    projectManagerStatus_.clear();
+    statusMessage_ = "Opened project " + project.value("name", root.filename().string());
+    return true;
+  } catch (const std::exception& exception) {
+    projectManagerStatus_ = "Could not open project: " + std::string(exception.what());
+    return false;
+  }
+}
+
+void EditorLayer::saveProjectSettings() {
+  if (!projectLoaded_ || activeProjectPath_.empty()) return;
+  try {
+    nlohmann::json settings{
+      {"version", 1},
+      {"exposureEv", exposureEv_},
+      {"uiScale", uiScale_},
+      {"audioPreviewVolume", audioPreviewVolume_},
+      {"shadows", {
+        {"maxDistance", shadowSettings_.maxDistance},
+        {"splitLambda", shadowSettings_.splitLambda},
+        {"cascadeBlend", shadowSettings_.cascadeBlend},
+        {"depthBias", shadowSettings_.depthBias},
+        {"normalBias", shadowSettings_.normalBias},
+        {"qualityPreset", static_cast<std::uint32_t>(shadowSettings_.qualityPreset)},
+        {"filter", static_cast<std::uint32_t>(shadowSettings_.filter)},
+        {"customResolution", shadowSettings_.customResolution},
+        {"pcfRadius", shadowSettings_.pcfRadius},
+        {"pcssLightSize", shadowSettings_.pcssLightSize},
+        {"pcssBlockerSamples", shadowSettings_.pcssBlockerSamples},
+        {"pcssFilterSamples", shadowSettings_.pcssFilterSamples},
+        {"debugCascadeColors", shadowSettings_.debugCascadeColors}
+      }},
+      {"screenSpace", {
+        {"reflectionsEnabled", screenSpaceSettings_.reflectionsEnabled},
+        {"indirectLightingEnabled", screenSpaceSettings_.indirectLightingEnabled},
+        {"reflectionMaxDistance", screenSpaceSettings_.reflectionMaxDistance},
+        {"reflectionThickness", screenSpaceSettings_.reflectionThickness},
+        {"indirectRadiusPixels", screenSpaceSettings_.indirectRadiusPixels},
+        {"reflectionStrength", screenSpaceSettings_.reflectionStrength},
+        {"indirectStrength", screenSpaceSettings_.indirectStrength},
+        {"indirectHistoryWeight", screenSpaceSettings_.indirectHistoryWeight}
+      }}
+    };
+    const auto file = activeProjectPath_ / "Config" / "EditorSettings.json";
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    output << settings.dump(2);
+    if (!output) statusMessage_ = "Could not save project editor settings.";
+    else statusMessage_ = "Project editor settings saved.";
+  } catch (const std::exception& exception) {
+    statusMessage_ = "Settings save failed: " + std::string(exception.what());
+  }
+}
+
+void EditorLayer::loadProjectSettings() {
+  if (activeProjectPath_.empty()) return;
+  const auto file = activeProjectPath_ / "Config" / "EditorSettings.json";
+  if (!std::filesystem::is_regular_file(file)) return;
+  try {
+    std::ifstream input(file, std::ios::binary);
+    nlohmann::json settings;
+    input >> settings;
+    exposureEv_ = std::clamp(settings.value("exposureEv", 0.0F), -5.0F, 5.0F);
+    uiScale_ = std::clamp(settings.value("uiScale", 1.0F), 0.75F, 1.5F);
+    audioPreviewVolume_ = std::clamp(settings.value("audioPreviewVolume", 0.8F), 0.0F, 1.0F);
+    const auto shadow = settings.value("shadows", nlohmann::json::object());
+    shadowSettings_.maxDistance = shadow.value("maxDistance", shadowSettings_.maxDistance);
+    shadowSettings_.splitLambda = shadow.value("splitLambda", shadowSettings_.splitLambda);
+    shadowSettings_.cascadeBlend = shadow.value("cascadeBlend", shadowSettings_.cascadeBlend);
+    shadowSettings_.depthBias = shadow.value("depthBias", shadowSettings_.depthBias);
+    shadowSettings_.normalBias = shadow.value("normalBias", shadowSettings_.normalBias);
+    shadowSettings_.qualityPreset = static_cast<render::ShadowQualityPreset>(
+      shadow.value("qualityPreset", static_cast<std::uint32_t>(shadowSettings_.qualityPreset)));
+    shadowSettings_.filter = static_cast<render::ShadowFilter>(
+      shadow.value("filter", static_cast<std::uint32_t>(shadowSettings_.filter)));
+    shadowSettings_.customResolution = shadow.value("customResolution", shadowSettings_.customResolution);
+    shadowSettings_.pcfRadius = shadow.value("pcfRadius", shadowSettings_.pcfRadius);
+    shadowSettings_.pcssLightSize = shadow.value("pcssLightSize", shadowSettings_.pcssLightSize);
+    shadowSettings_.pcssBlockerSamples = shadow.value("pcssBlockerSamples", shadowSettings_.pcssBlockerSamples);
+    shadowSettings_.pcssFilterSamples = shadow.value("pcssFilterSamples", shadowSettings_.pcssFilterSamples);
+    shadowSettings_.debugCascadeColors = shadow.value("debugCascadeColors", shadowSettings_.debugCascadeColors);
+    shadowSettings_ = render::sanitizeShadowSettings(shadowSettings_);
+    const auto effects = settings.value("screenSpace", nlohmann::json::object());
+    screenSpaceSettings_.reflectionsEnabled = effects.value("reflectionsEnabled", screenSpaceSettings_.reflectionsEnabled);
+    screenSpaceSettings_.indirectLightingEnabled = effects.value("indirectLightingEnabled", screenSpaceSettings_.indirectLightingEnabled);
+    screenSpaceSettings_.reflectionMaxDistance = effects.value("reflectionMaxDistance", screenSpaceSettings_.reflectionMaxDistance);
+    screenSpaceSettings_.reflectionThickness = effects.value("reflectionThickness", screenSpaceSettings_.reflectionThickness);
+    screenSpaceSettings_.indirectRadiusPixels = effects.value("indirectRadiusPixels", screenSpaceSettings_.indirectRadiusPixels);
+    screenSpaceSettings_.reflectionStrength = effects.value("reflectionStrength", screenSpaceSettings_.reflectionStrength);
+    screenSpaceSettings_.indirectStrength = effects.value("indirectStrength", screenSpaceSettings_.indirectStrength);
+    screenSpaceSettings_.indirectHistoryWeight = effects.value("indirectHistoryWeight", screenSpaceSettings_.indirectHistoryWeight);
+    screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings_);
+  } catch (const std::exception& exception) {
+    projectManagerStatus_ = "Project settings could not be read: " + std::string(exception.what());
+  }
+}
+
+void EditorLayer::renderProjectManager(Scene& scene) {
+  const ImVec2 display = ImGui::GetIO().DisplaySize;
+  ImDrawList* background = ImGui::GetBackgroundDrawList();
+  background->AddRectFilled({0.0F, 0.0F}, display, IM_COL32(10, 12, 20, 255));
+  ImGui::SetNextWindowPos({display.x * 0.5F, display.y * 0.5F}, ImGuiCond_Always, {0.5F, 0.5F});
+  ImGui::SetNextWindowSize({std::min(display.x - 40.0F, 900.0F),
+                            std::min(display.y - 40.0F, 650.0F)}, ImGuiCond_Always);
+  ImGui::Begin("RAGE Project Manager", nullptr,
+               ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
+               ImGuiWindowFlags_NoSavedSettings);
+  ImGui::TextColored({0.72F, 0.60F, 1.0F, 1.0F}, "RAGE ENGINE");
+  ImGui::SameLine();
+  ImGui::TextDisabled("PC EDITION  |  PROJECT LAUNCHER");
+  ImGui::Separator();
+
+  if (ImGui::BeginTabBar("ProjectManagerTabs")) {
+    if (ImGui::BeginTabItem("Create Project")) {
+      ImGui::TextWrapped("Create a clean, isolated RAGE project with its own Assets, Config, Builds and Cache folders.");
+      ImGui::Spacing();
+      ImGui::TextUnformatted("PROJECT NAME");
+      ImGui::SetNextItemWidth(-1.0F);
+      ImGui::InputText("##NewProjectName", newProjectName_.data(), newProjectName_.size());
+      ImGui::TextUnformatted("LOCATION");
+      ImGui::SetNextItemWidth(-110.0F);
+      ImGui::InputText("##NewProjectLocation", newProjectLocation_.data(), newProjectLocation_.size());
+      ImGui::SameLine();
+      if (ImGui::Button("Browse...")) {
+        if (const auto folder = chooseProjectParentFolder()) {
+          const std::string path = folder->string();
+          std::fill(newProjectLocation_.begin(), newProjectLocation_.end(), '\0');
+          std::copy_n(path.c_str(), std::min(path.size(), newProjectLocation_.size() - 1U),
+                      newProjectLocation_.data());
+        }
+      }
+      ImGui::Spacing();
+      if (ImGui::Button("CREATE PROJECT", {-1.0F, 38.0F})) createNewProject(scene);
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Open Project")) {
+      ImGui::TextWrapped("Choose the RAGEProject.json manifest inside an existing project.");
+      if (ImGui::Button("OPEN EXISTING PROJECT...", {-1.0F, 38.0F})) {
+        if (const auto file = chooseProjectManifestFile()) openProject(scene, *file);
+      }
+      ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Recent Projects")) {
+      if (recentProjects_.empty()) ImGui::TextDisabled("No recent projects yet.");
+      if (ImGui::BeginChild("RecentProjectList", {0.0F, 360.0F}, true)) {
+        for (const auto& manifest : recentProjects_) {
+          const std::string label = manifest.parent_path().filename().string() +
+                                    "##" + manifest.string();
+          if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick)) {
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) openProject(scene, manifest);
+          }
+          ImGui::TextDisabled("%s", manifest.parent_path().string().c_str());
+        }
+      }
+      ImGui::EndChild();
+      if (ImGui::Button("Refresh Recent Projects")) loadRecentProjects();
+      ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+  }
+  if (!projectManagerStatus_.empty()) {
+    ImGui::Separator();
+    ImGui::TextWrapped("%s", projectManagerStatus_.c_str());
+  }
+  ImGui::End();
+}
+
 void EditorLayer::renderToolbar(Scene& scene) {
   const ImVec2 display = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowPos({0.0F, 0.0F});
