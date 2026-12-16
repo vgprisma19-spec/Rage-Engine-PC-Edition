@@ -147,6 +147,13 @@ if(BUILD_TESTING)
  endif()
  add_test(NAME rage_physical_atmosphere COMMAND rage_atmosphere_tests)
 
+ add_executable(rage_screen_space_tests tests/ScreenSpaceSettingsTests.cpp)
+ target_include_directories(rage_screen_space_tests PRIVATE src)
+ if(MSVC)
+  target_compile_options(rage_screen_space_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_screen_space_settings COMMAND rage_screen_space_tests)
+
  add_executable(rage_camera_tests tests/CameraTests.cpp src/render/Camera.cpp)
  target_include_directories(rage_camera_tests PRIVATE src)
  target_link_libraries(rage_camera_tests PRIVATE glfw glm::glm)
