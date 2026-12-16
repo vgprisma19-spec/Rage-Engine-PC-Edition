@@ -64,7 +64,7 @@ private:
  bool createGeometryBuffers();bool createBuffer(VkDeviceSize,VkBufferUsageFlags,VkMemoryPropertyFlags,VkBuffer&,VkDeviceMemory&);
  bool copyBuffer(VkBuffer,VkBuffer,VkDeviceSize);bool createSwapchain(GLFWwindow*);bool createImageViews();
  bool createDepthResources();bool createHdrResources();bool createRenderPass();bool createGraphicsPipeline();bool createFramebuffers();bool createSceneFramebuffers();
- bool createToneMappingResources();bool createToneMappingPipeline();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
+ bool createToneMappingResources();bool createToneMappingPipeline();bool createSkyPipeline();bool createShadowResources();bool createShadowRenderPass();bool createShadowFramebuffer();bool createShadowPipeline();
  bool createCommandPool();bool createCommandBuffers();bool createSyncObjects();bool createImGuiDescriptorPool();
  bool initializeImGuiRenderer();void shutdownImGuiRenderer();bool initializeEditorUi(GLFWwindow*);void shutdownEditorUi();
  bool recordCommandBuffer(VkCommandBuffer,std::uint32_t,float viewportAspect,const glm::vec4& viewportRect,std::span<const RenderInstance>,float exposureEv);
@@ -83,6 +83,7 @@ private:
  VkFormat hdrFormat_{VK_FORMAT_UNDEFINED};VkSampler hdrSampler_{VK_NULL_HANDLE};
  VkRenderPass sceneRenderPass_{VK_NULL_HANDLE};VkRenderPass renderPass_{VK_NULL_HANDLE};
  VkPipelineLayout pipelineLayout_{VK_NULL_HANDLE};VkPipeline graphicsPipeline_{VK_NULL_HANDLE};
+ VkPipelineLayout skyPipelineLayout_{VK_NULL_HANDLE};VkPipeline skyPipeline_{VK_NULL_HANDLE};
  std::vector<VkFramebuffer> sceneFramebuffers_;std::vector<VkFramebuffer> swapchainFramebuffers_;
  VkDescriptorSetLayout toneMapDescriptorSetLayout_{VK_NULL_HANDLE};VkDescriptorPool toneMapDescriptorPool_{VK_NULL_HANDLE};
  std::vector<VkDescriptorSet> toneMapDescriptorSets_;VkPipelineLayout toneMapPipelineLayout_{VK_NULL_HANDLE};VkPipeline toneMapPipeline_{VK_NULL_HANDLE};
