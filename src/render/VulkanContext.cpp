@@ -1962,6 +1962,275 @@ bool VulkanContext::createScreenSpacePipeline(const std::filesystem::path& fragm
   return success;
 }
 
+
+bool VulkanContext::createDepthPyramidPipeline() {
+  std::vector<std::uint32_t> vertexCode, fragmentCode;
+  const auto shaderDirectory = executableDirectory() / L"shaders";
+  if (!loadShader(shaderDirectory / L"sky.vert.spv", vertexCode) ||
+      !loadShader(shaderDirectory / L"depth_pyramid.frag.spv", fragmentCode)) return false;
+
+  const VkShaderModule vertexModule = createShaderModule(device_, vertexCode);
+  const VkShaderModule fragmentModule = createShaderModule(device_, fragmentCode);
+  if (vertexModule == VK_NULL_HANDLE || fragmentModule == VK_NULL_HANDLE) {
+    if (vertexModule != VK_NULL_HANDLE) vkDestroyShaderModule(device_, vertexModule, nullptr);
+    if (fragmentModule != VK_NULL_HANDLE) vkDestroyShaderModule(device_, fragmentModule, nullptr);
+    return false;
+  }
+
+  VkPipelineShaderStageCreateInfo vertexStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  vertexStage.stage = VK_SHADER_STAGE_VERTEX_BIT;
+  vertexStage.module = vertexModule;
+  vertexStage.pName = "main";
+  VkPipelineShaderStageCreateInfo fragmentStage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+  fragmentStage.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+  fragmentStage.module = fragmentModule;
+  fragmentStage.pName = "main";
+  const std::array stages{vertexStage, fragmentStage};
+
+  VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+  VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+  assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+  VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+  viewport.viewportCount = 1;
+  viewport.scissorCount = 1;
+  VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+  raster.polygonMode = VK_POLYGON_MODE_FILL;
+  raster.cullMode = VK_CULL_MODE_NONE;
+  raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+  raster.lineWidth = 1.0F;
+  VkPipelineMultisampleStateCreateInfo multisampling{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+  multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+  VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+  depth.depthTestEnable = VK_FALSE;
+  depth.depthWriteEnable = VK_FALSE;
+
+  VkPipelineColorBlendAttachmentState attachment{};
+  attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                              VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+  VkPipelineColorBlendStateCreateInfo blending{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+  blending.attachmentCount = 1;
+  blending.pAttachments = &attachment;
+
+  const std::array dynamicStates{VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+  VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+  dynamic.dynamicStateCount = static_cast<std::uint32_t>(dynamicStates.size());
+  dynamic.pDynamicStates = dynamicStates.data();
+
+  VkPushConstantRange pushRange{};
+  pushRange.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  pushRange.size = sizeof(std::int32_t);
+  VkPipelineLayoutCreateInfo layout{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+  layout.setLayoutCount = 1;
+  layout.pSetLayouts = &depthPyramidDescriptorSetLayout_;
+  layout.pushConstantRangeCount = 1;
+  layout.pPushConstantRanges = &pushRange;
+
+  bool ok = checkVk(vkCreatePipelineLayout(
+    device_, &layout, nullptr, &depthPyramidPipelineLayout_),
+    "vkCreatePipelineLayout(depth hierarchy)");
+  if (ok) {
+    VkGraphicsPipelineCreateInfo info{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    info.stageCount = static_cast<std::uint32_t>(stages.size());
+    info.pStages = stages.data();
+    info.pVertexInputState = &vertexInput;
+    info.pInputAssemblyState = &assembly;
+    info.pViewportState = &viewport;
+    info.pRasterizationState = &raster;
+    info.pMultisampleState = &multisampling;
+    info.pDepthStencilState = &depth;
+    info.pColorBlendState = &blending;
+    info.pDynamicState = &dynamic;
+    info.layout = depthPyramidPipelineLayout_;
+    info.renderPass = screenSpaceRenderPass_;
+    info.subpass = 0;
+    ok = checkVk(vkCreateGraphicsPipelines(
+      device_, VK_NULL_HANDLE, 1, &info, nullptr, &depthPyramidPipeline_),
+      "vkCreateGraphicsPipelines(depth hierarchy)");
+  }
+
+  vkDestroyShaderModule(device_, fragmentModule, nullptr);
+  vkDestroyShaderModule(device_, vertexModule, nullptr);
+  return ok;
+}
+
+bool VulkanContext::createDepthPyramidResources() {
+  if (screenSpaceExtent_.width == 0U || screenSpaceExtent_.height == 0U ||
+      depthImageViews_.size() != swapchainImages_.size() ||
+      screenSpaceRenderPass_ == VK_NULL_HANDLE) return false;
+
+  depthPyramidMipLevels_ = 1U;
+  for (std::uint32_t dimension = std::max(screenSpaceExtent_.width, screenSpaceExtent_.height);
+       dimension > 1U; dimension >>= 1U) {
+    ++depthPyramidMipLevels_;
+  }
+
+  VkSamplerCreateInfo sampler{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+  sampler.magFilter = VK_FILTER_NEAREST;
+  sampler.minFilter = VK_FILTER_NEAREST;
+  sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+  sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+  sampler.maxAnisotropy = 1.0F;
+  sampler.minLod = 0.0F;
+  sampler.maxLod = static_cast<float>(depthPyramidMipLevels_ - 1U);
+  if (!checkVk(vkCreateSampler(device_, &sampler, nullptr, &depthPyramidSampler_),
+               "vkCreateSampler(depth hierarchy)")) return false;
+
+  const std::size_t imageCount = swapchainImages_.size();
+  const std::size_t descriptorCount = imageCount * depthPyramidMipLevels_;
+  depthPyramids_.resize(imageCount);
+
+  VkDescriptorSetLayoutBinding binding{};
+  binding.binding = 0;
+  binding.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+  binding.descriptorCount = 1;
+  binding.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+  VkDescriptorSetLayoutCreateInfo descriptorLayout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+  descriptorLayout.bindingCount = 1;
+  descriptorLayout.pBindings = &binding;
+  if (!checkVk(vkCreateDescriptorSetLayout(
+      device_, &descriptorLayout, nullptr, &depthPyramidDescriptorSetLayout_),
+      "vkCreateDescriptorSetLayout(depth hierarchy)")) return false;
+
+  VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                static_cast<std::uint32_t>(descriptorCount)};
+  VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+  pool.maxSets = static_cast<std::uint32_t>(descriptorCount);
+  pool.poolSizeCount = 1;
+  pool.pPoolSizes = &poolSize;
+  if (!checkVk(vkCreateDescriptorPool(
+      device_, &pool, nullptr, &depthPyramidDescriptorPool_),
+      "vkCreateDescriptorPool(depth hierarchy)")) return false;
+
+  std::vector<VkDescriptorSetLayout> layouts(descriptorCount, depthPyramidDescriptorSetLayout_);
+  std::vector<VkDescriptorSet> descriptors(descriptorCount, VK_NULL_HANDLE);
+  VkDescriptorSetAllocateInfo descriptorAllocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+  descriptorAllocation.descriptorPool = depthPyramidDescriptorPool_;
+  descriptorAllocation.descriptorSetCount = static_cast<std::uint32_t>(descriptorCount);
+  descriptorAllocation.pSetLayouts = layouts.data();
+  if (!checkVk(vkAllocateDescriptorSets(
+      device_, &descriptorAllocation, descriptors.data()),
+      "vkAllocateDescriptorSets(depth hierarchy)")) return false;
+
+  for (std::size_t imageIndex = 0; imageIndex < imageCount; ++imageIndex) {
+    auto& pyramid = depthPyramids_[imageIndex];
+    VkImageCreateInfo image{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    image.imageType = VK_IMAGE_TYPE_2D;
+    image.extent = {screenSpaceExtent_.width, screenSpaceExtent_.height, 1};
+    image.mipLevels = depthPyramidMipLevels_;
+    image.arrayLayers = 1;
+    image.format = hdrFormat_;
+    image.tiling = VK_IMAGE_TILING_OPTIMAL;
+    image.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    image.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    image.samples = VK_SAMPLE_COUNT_1_BIT;
+    image.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (!checkVk(vkCreateImage(device_, &image, nullptr, &pyramid.image),
+                 "vkCreateImage(depth hierarchy)")) return false;
+
+    VkMemoryRequirements requirements{};
+    vkGetImageMemoryRequirements(device_, pyramid.image, &requirements);
+    VkMemoryAllocateInfo memory{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    memory.allocationSize = requirements.size;
+    try {
+      memory.memoryTypeIndex = findMemoryType(
+        requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    } catch (const std::exception& error) {
+      std::cerr << error.what() << '\n';
+      return false;
+    }
+    if (!checkVk(vkAllocateMemory(device_, &memory, nullptr, &pyramid.memory),
+                 "vkAllocateMemory(depth hierarchy)") ||
+        !checkVk(vkBindImageMemory(device_, pyramid.image, pyramid.memory, 0),
+                 "vkBindImageMemory(depth hierarchy)")) return false;
+
+    VkImageViewCreateInfo fullView{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    fullView.image = pyramid.image;
+    fullView.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    fullView.format = hdrFormat_;
+    fullView.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, depthPyramidMipLevels_, 0, 1};
+    if (!checkVk(vkCreateImageView(device_, &fullView, nullptr, &pyramid.fullView),
+                 "vkCreateImageView(depth hierarchy full)")) return false;
+
+    pyramid.mipViews.resize(depthPyramidMipLevels_, VK_NULL_HANDLE);
+    pyramid.mipFramebuffers.resize(depthPyramidMipLevels_, VK_NULL_HANDLE);
+    pyramid.buildDescriptorSets.resize(depthPyramidMipLevels_, VK_NULL_HANDLE);
+    for (std::uint32_t mip = 0; mip < depthPyramidMipLevels_; ++mip) {
+      VkImageViewCreateInfo mipView{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+      mipView.image = pyramid.image;
+      mipView.viewType = VK_IMAGE_VIEW_TYPE_2D;
+      mipView.format = hdrFormat_;
+      mipView.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 1, 0, 1};
+      if (!checkVk(vkCreateImageView(
+          device_, &mipView, nullptr, &pyramid.mipViews[mip]),
+          "vkCreateImageView(depth hierarchy mip)")) return false;
+
+      VkFramebufferCreateInfo framebuffer{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+      framebuffer.renderPass = screenSpaceRenderPass_;
+      framebuffer.attachmentCount = 1;
+      framebuffer.pAttachments = &pyramid.mipViews[mip];
+      framebuffer.width = std::max(1U, screenSpaceExtent_.width >> mip);
+      framebuffer.height = std::max(1U, screenSpaceExtent_.height >> mip);
+      framebuffer.layers = 1;
+      if (!checkVk(vkCreateFramebuffer(
+          device_, &framebuffer, nullptr, &pyramid.mipFramebuffers[mip]),
+          "vkCreateFramebuffer(depth hierarchy mip)")) return false;
+
+      const std::size_t descriptorIndex = imageIndex * depthPyramidMipLevels_ + mip;
+      pyramid.buildDescriptorSets[mip] = descriptors[descriptorIndex];
+      const VkDescriptorImageInfo source = mip == 0U
+        ? VkDescriptorImageInfo{depthSampler_, depthImageViews_[imageIndex],
+                                VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL}
+        : VkDescriptorImageInfo{depthPyramidSampler_, pyramid.mipViews[mip - 1U],
+                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+      VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+      write.dstSet = pyramid.buildDescriptorSets[mip];
+      write.dstBinding = 0;
+      write.descriptorCount = 1;
+      write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+      write.pImageInfo = &source;
+      vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+    }
+  }
+  return createDepthPyramidPipeline();
+}
+
+void VulkanContext::cleanupDepthPyramidResources() {
+  if (depthPyramidPipeline_ != VK_NULL_HANDLE) {
+    vkDestroyPipeline(device_, depthPyramidPipeline_, nullptr);
+    depthPyramidPipeline_ = VK_NULL_HANDLE;
+  }
+  if (depthPyramidPipelineLayout_ != VK_NULL_HANDLE) {
+    vkDestroyPipelineLayout(device_, depthPyramidPipelineLayout_, nullptr);
+    depthPyramidPipelineLayout_ = VK_NULL_HANDLE;
+  }
+  if (depthPyramidDescriptorPool_ != VK_NULL_HANDLE) {
+    vkDestroyDescriptorPool(device_, depthPyramidDescriptorPool_, nullptr);
+    depthPyramidDescriptorPool_ = VK_NULL_HANDLE;
+  }
+  if (depthPyramidDescriptorSetLayout_ != VK_NULL_HANDLE) {
+    vkDestroyDescriptorSetLayout(device_, depthPyramidDescriptorSetLayout_, nullptr);
+    depthPyramidDescriptorSetLayout_ = VK_NULL_HANDLE;
+  }
+  for (auto& pyramid : depthPyramids_) {
+    for (const auto framebuffer : pyramid.mipFramebuffers)
+      if (framebuffer != VK_NULL_HANDLE) vkDestroyFramebuffer(device_, framebuffer, nullptr);
+    for (const auto view : pyramid.mipViews)
+      if (view != VK_NULL_HANDLE) vkDestroyImageView(device_, view, nullptr);
+    if (pyramid.fullView != VK_NULL_HANDLE) vkDestroyImageView(device_, pyramid.fullView, nullptr);
+    if (pyramid.image != VK_NULL_HANDLE) vkDestroyImage(device_, pyramid.image, nullptr);
+    if (pyramid.memory != VK_NULL_HANDLE) vkFreeMemory(device_, pyramid.memory, nullptr);
+    pyramid = {};
+  }
+  depthPyramids_.clear();
+  if (depthPyramidSampler_ != VK_NULL_HANDLE) {
+    vkDestroySampler(device_, depthPyramidSampler_, nullptr);
+    depthPyramidSampler_ = VK_NULL_HANDLE;
+  }
+  depthPyramidMipLevels_ = 0U;
+}
+
 bool VulkanContext::createScreenSpaceResources() {
   if (!createScreenSpaceRenderPass()) return false;
 
@@ -2045,7 +2314,7 @@ bool VulkanContext::createScreenSpaceResources() {
         frame.uniformBuffer, frame.uniformMemory)) return false;
   }
 
-  std::array<VkDescriptorSetLayoutBinding, 7> bindings{};
+  std::array<VkDescriptorSetLayoutBinding, 8> bindings{};
   bindings[0].binding = 0;
   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   bindings[0].descriptorCount = 1;
@@ -2065,7 +2334,7 @@ bool VulkanContext::createScreenSpaceResources() {
 
   const std::array<VkDescriptorPoolSize, 2> poolSizes{{
     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<std::uint32_t>(count)},
-    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 6U)}
+    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<std::uint32_t>(count * 7U)}
   }};
   VkDescriptorPoolCreateInfo pool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pool.maxSets = static_cast<std::uint32_t>(count);
@@ -2099,7 +2368,8 @@ bool VulkanContext::createScreenSpaceResources() {
   if (!createScreenSpacePipeline(executableDirectory() / L"shaders" / L"ssr.frag.spv",
                                  ssrPipeline_) ||
       !createScreenSpacePipeline(executableDirectory() / L"shaders" / L"ssgi.frag.spv",
-                                 ssgiPipeline_)) return false;
+                                 ssgiPipeline_) ||
+      !createDepthPyramidResources()) return false;
 
   for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(count); ++i) {
     // Initial descriptors are valid immediately; they are refreshed again before
@@ -2160,16 +2430,19 @@ bool VulkanContext::updateScreenSpaceResources(std::uint32_t imageIndex,
   bufferInfo.offset = 0;
   bufferInfo.range = sizeof(ScreenSpaceUniformData);
 
-  const std::array<VkDescriptorImageInfo, 6> images{{
+  if (imageIndex >= depthPyramids_.size() ||
+      depthPyramids_[imageIndex].fullView == VK_NULL_HANDLE) return false;
+  const std::array<VkDescriptorImageInfo, 7> images{{
     {hdrSampler_, hdrImageViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {depthSampler_, depthImageViews_[imageIndex], VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL},
     {screenSpaceSampler_, gbufferNormalViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {screenSpaceSampler_, gbufferAlbedoViews_[imageIndex], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     {prefilteredEnvironmentMap_.sampler, prefilteredEnvironmentMap_.view,
      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-    {brdfIntegrationLut_.sampler, brdfIntegrationLut_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
+    {brdfIntegrationLut_.sampler, brdfIntegrationLut_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+    {depthPyramidSampler_, depthPyramids_[imageIndex].fullView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL}
   }};
-  std::array<VkWriteDescriptorSet, 7> writes{};
+  std::array<VkWriteDescriptorSet, 8> writes{};
   writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
   writes[0].dstSet = frame.descriptorSet;
   writes[0].dstBinding = 0;
@@ -2247,6 +2520,7 @@ void VulkanContext::cleanupScreenSpaceResources() {
     vkDestroySampler(device_, depthSampler_, nullptr);
     depthSampler_ = VK_NULL_HANDLE;
   }
+  cleanupDepthPyramidResources();
   if (screenSpaceRenderPass_ != VK_NULL_HANDLE) {
     vkDestroyRenderPass(device_, screenSpaceRenderPass_, nullptr);
     screenSpaceRenderPass_ = VK_NULL_HANDLE;
@@ -3157,13 +3431,60 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
   }
 
   if (!frameGraph.addPass({
+    "Depth Hierarchy",
+    {{"sceneDepth", RenderResourceAccess::Read},
+     {"depthHierarchy", RenderResourceAccess::Write}},
+    {"Opaque Geometry"},
+    [this, commandBuffer, imageIndex]() {
+      if (imageIndex >= depthPyramids_.size()) return false;
+      auto& pyramid = depthPyramids_[imageIndex];
+      for (std::uint32_t mip = 0; mip < depthPyramidMipLevels_; ++mip) {
+        const VkExtent2D extent{
+          std::max(1U, screenSpaceExtent_.width >> mip),
+          std::max(1U, screenSpaceExtent_.height >> mip)
+        };
+        VkClearValue clear{};
+        clear.color = {{1.0F, 0.0F, 0.0F, 1.0F}};
+        VkRenderPassBeginInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        info.renderPass = screenSpaceRenderPass_;
+        info.framebuffer = pyramid.mipFramebuffers[mip];
+        info.renderArea.offset = {0, 0};
+        info.renderArea.extent = extent;
+        info.clearValueCount = 1;
+        info.pClearValues = &clear;
+        vkCmdBeginRenderPass(commandBuffer, &info, VK_SUBPASS_CONTENTS_INLINE);
+
+        VkViewport mipViewport{0.0F, 0.0F, static_cast<float>(extent.width),
+                               static_cast<float>(extent.height), 0.0F, 1.0F};
+        VkRect2D mipScissor{{0, 0}, extent};
+        vkCmdSetViewport(commandBuffer, 0, 1, &mipViewport);
+        vkCmdSetScissor(commandBuffer, 0, 1, &mipScissor);
+        vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, depthPyramidPipeline_);
+        const VkDescriptorSet descriptor = pyramid.buildDescriptorSets[mip];
+        vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                                depthPyramidPipelineLayout_, 0, 1, &descriptor, 0, nullptr);
+        const std::int32_t sourceIsRange = mip == 0U ? 0 : 1;
+        vkCmdPushConstants(commandBuffer, depthPyramidPipelineLayout_,
+                           VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(sourceIsRange),
+                           &sourceIsRange);
+        vkCmdDraw(commandBuffer, 3, 1, 0, 0);
+        vkCmdEndRenderPass(commandBuffer);
+      }
+      return true;
+    }
+  })) {
+    std::cerr << "Could not add depth hierarchy pass to the render graph.\\n";
+    return false;
+  }
+
+  if (!frameGraph.addPass({
     "Screen-Space Reflections",
     {{"hdrSceneColor", RenderResourceAccess::Read},
      {"sceneDepth", RenderResourceAccess::Read},
      {"gbufferNormalRoughness", RenderResourceAccess::Read},
      {"gbufferAlbedoMetallic", RenderResourceAccess::Read},
      {"ssrReflection", RenderResourceAccess::Write}},
-    {"Opaque Geometry"},
+    {"Depth Hierarchy"},
     [this, commandBuffer, imageIndex, &scenePassActive,
      &screenSpaceViewport, &screenSpaceScissor]() {
       if (scenePassActive) {
