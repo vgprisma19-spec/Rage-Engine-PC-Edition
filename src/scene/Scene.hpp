@@ -17,6 +17,14 @@ enum class EntityKind : std::uint8_t {
   DirectionalLight = 3
 };
 
+enum class PrimitiveType : std::uint8_t {
+  Cube = 0, Plane, Sphere, Icosphere, Cylinder, Cone, Capsule, Torus, Pyramid, Disc
+};
+
+const char* primitiveTypeName(PrimitiveType type) noexcept;
+PrimitiveType primitiveTypeFromName(const std::string& name) noexcept;
+std::shared_ptr<MeshGeometry> createPrimitiveGeometry(PrimitiveType type);
+
 struct TransformComponent {
   // Local transform relative to parentId; root entities are in world space.
   glm::vec3 position{0.0F};
@@ -41,6 +49,7 @@ struct MeshGeometry {
 
 struct MeshRendererComponent {
   std::string assetPath;
+  PrimitiveType primitiveType{PrimitiveType::Cube};
   std::shared_ptr<MeshGeometry> geometry;
   glm::vec3 tint{1.0F};
   bool castShadows{true};

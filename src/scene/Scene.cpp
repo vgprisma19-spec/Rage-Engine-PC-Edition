@@ -275,6 +275,215 @@ bool decomposeTransform(const glm::mat4& matrix, TransformComponent& transform) 
 
 } // namespace
 
+
+const char* primitiveTypeName(PrimitiveType type) noexcept {
+  switch (type) {
+    case PrimitiveType::Cube: return "Cube";
+    case PrimitiveType::Plane: return "Plane";
+    case PrimitiveType::Sphere: return "Sphere";
+    case PrimitiveType::Icosphere: return "Icosphere";
+    case PrimitiveType::Cylinder: return "Cylinder";
+    case PrimitiveType::Cone: return "Cone";
+    case PrimitiveType::Capsule: return "Capsule";
+    case PrimitiveType::Torus: return "Torus";
+    case PrimitiveType::Pyramid: return "Pyramid";
+    case PrimitiveType::Disc: return "Disc";
+  }
+  return "Cube";
+}
+
+PrimitiveType primitiveTypeFromName(const std::string& name) noexcept {
+  if (name == "Plane") return PrimitiveType::Plane;
+  if (name == "Sphere") return PrimitiveType::Sphere;
+  if (name == "Icosphere") return PrimitiveType::Icosphere;
+  if (name == "Cylinder") return PrimitiveType::Cylinder;
+  if (name == "Cone") return PrimitiveType::Cone;
+  if (name == "Capsule") return PrimitiveType::Capsule;
+  if (name == "Torus") return PrimitiveType::Torus;
+  if (name == "Pyramid") return PrimitiveType::Pyramid;
+  if (name == "Disc") return PrimitiveType::Disc;
+  return PrimitiveType::Cube;
+}
+
+std::shared_ptr<MeshGeometry> createPrimitiveGeometry(PrimitiveType type) {
+  auto geometry = std::make_shared<MeshGeometry>();
+  auto vertex = [&](const glm::vec3& position, const glm::vec3& normal,
+                    const glm::vec2& uv, const glm::vec3& tangent = glm::vec3(1,0,0)) {
+    const auto index = static_cast<std::uint32_t>(geometry->vertices.size());
+    geometry->vertices.push_back({position, glm::vec3(1.0F), glm::normalize(normal),
+                                   uv, glm::vec4(glm::normalize(tangent), 1.0F)});
+    return index;
+  };
+  auto triangle = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) {
+    geometry->indices.insert(geometry->indices.end(), {a,b,c});
+  };
+  auto quad = [&](const std::array<glm::vec3,4>& p, const glm::vec3& n) {
+    const std::array<glm::vec2,4> uv{{{0,0},{1,0},{1,1},{0,1}}};
+    const auto base = static_cast<std::uint32_t>(geometry->vertices.size());
+    const glm::vec3 tangent = glm::normalize(p[1]-p[0]);
+    for (std::size_t i=0;i<4;++i) vertex(p[i],n,uv[i],tangent);
+    triangle(base,base+1,base+2); triangle(base,base+2,base+3);
+  };
+  constexpr float pi = 3.14159265358979323846F;
+  if (type == PrimitiveType::Cube) {
+    quad({{{-1,-1, 1},{ 1,-1, 1},{ 1, 1, 1},{-1, 1, 1}}},{0,0,1});
+    quad({{{ 1,-1,-1},{-1,-1,-1},{-1, 1,-1},{ 1, 1,-1}}},{0,0,-1});
+    quad({{{ 1,-1, 1},{ 1,-1,-1},{ 1, 1,-1},{ 1, 1, 1}}},{1,0,0});
+    quad({{{-1,-1,-1},{-1,-1, 1},{-1, 1, 1},{-1, 1,-1}}},{-1,0,0});
+    quad({{{-1, 1, 1},{ 1, 1, 1},{ 1, 1,-1},{-1, 1,-1}}},{0,1,0});
+    quad({{{-1,-1,-1},{ 1,-1,-1},{ 1,-1, 1},{-1,-1, 1}}},{0,-1,0});
+  } else if (type == PrimitiveType::Plane || type == PrimitiveType::Disc) {
+    if (type == PrimitiveType::Plane) {
+      quad({{{-1,0,-1},{-1,0,1},{1,0,1},{1,0,-1}}},{0,1,0});
+    } else {
+      constexpr std::uint32_t segments=48;
+      const auto center=vertex({0,0,0},{0,1,0},{0.5F,0.5F});
+      for(std::uint32_t i=0;i<segments;++i){
+        const float a=2.0F*pi*static_cast<float>(i)/segments;
+        const float b=2.0F*pi*static_cast<float>(i+1U)/segments;
+        const auto p0=vertex({std::cos(a),0,std::sin(a)},{0,1,0},
+                             {0.5F+0.5F*std::cos(a),0.5F+0.5F*std::sin(a)});
+        const auto p1=vertex({std::cos(b),0,std::sin(b)},{0,1,0},
+                             {0.5F+0.5F*std::cos(b),0.5F+0.5F*std::sin(b)});
+        triangle(center,p1,p0);
+      }
+    }
+  } else if (type == PrimitiveType::Sphere || type == PrimitiveType::Icosphere ||
+             type == PrimitiveType::Capsule) {
+    const std::uint32_t slices = type==PrimitiveType::Icosphere ? 32U : 40U;
+    std::vector<std::vector<std::uint32_t>> rings;
+    if (type == PrimitiveType::Capsule) {
+      constexpr std::uint32_t hemisphereSteps=8, bodySteps=4;
+      for(std::uint32_t i=0;i<=hemisphereSteps;++i){
+        const float a=(pi*0.5F)*static_cast<float>(i)/hemisphereSteps;
+        const float radius=std::sin(a);
+        const float y=1.0F+std::cos(a);
+        std::vector<std::uint32_t> ring;
+        for(std::uint32_t j=0;j<=slices;++j){
+          const float theta=2*pi*static_cast<float>(j)/slices;
+          const glm::vec3 p{radius*std::cos(theta),y,radius*std::sin(theta)};
+          const glm::vec3 n{std::sin(a)*std::cos(theta),std::cos(a),std::sin(a)*std::sin(theta)};
+          ring.push_back(vertex(p,n,{static_cast<float>(j)/slices,static_cast<float>(i)/(hemisphereSteps+bodySteps*2+1)}));
+        }
+        rings.push_back(std::move(ring));
+      }
+      for(std::uint32_t k=1;k<=bodySteps;++k){
+        const float y=1.0F-2.0F*static_cast<float>(k)/bodySteps;
+        std::vector<std::uint32_t> ring;
+        for(std::uint32_t j=0;j<=slices;++j){
+          const float theta=2*pi*static_cast<float>(j)/slices;
+          ring.push_back(vertex({std::cos(theta),y,std::sin(theta)},
+                                {std::cos(theta),0,std::sin(theta)},
+                                {static_cast<float>(j)/slices,0.5F}));
+        }
+        rings.push_back(std::move(ring));
+      }
+      for(std::uint32_t i=0;i<=hemisphereSteps;++i){
+        const float a=(pi*0.5F)+(pi*0.5F)*static_cast<float>(i)/hemisphereSteps;
+        const float radius=std::sin(a);
+        const float y=-1.0F+std::cos(a);
+        std::vector<std::uint32_t> ring;
+        for(std::uint32_t j=0;j<=slices;++j){
+          const float theta=2*pi*static_cast<float>(j)/slices;
+          const glm::vec3 p{radius*std::cos(theta),y,radius*std::sin(theta)};
+          const glm::vec3 n{std::sin(a)*std::cos(theta),std::cos(a),std::sin(a)*std::sin(theta)};
+          ring.push_back(vertex(p,n,{static_cast<float>(j)/slices,0.5F+static_cast<float>(i)/(2*hemisphereSteps+bodySteps)}));
+        }
+        rings.push_back(std::move(ring));
+      }
+    } else {
+      const std::uint32_t stacks = type==PrimitiveType::Icosphere ? 20U : 24U;
+      for(std::uint32_t i=0;i<=stacks;++i){
+        const float phi=pi*static_cast<float>(i)/stacks;
+        std::vector<std::uint32_t> ring;
+        for(std::uint32_t j=0;j<=slices;++j){
+          const float theta=2*pi*static_cast<float>(j)/slices;
+          const glm::vec3 n{std::sin(phi)*std::cos(theta),std::cos(phi),std::sin(phi)*std::sin(theta)};
+          ring.push_back(vertex(n,n,{static_cast<float>(j)/slices,static_cast<float>(i)/stacks},
+                                {-std::sin(theta),0,std::cos(theta)}));
+        }
+        rings.push_back(std::move(ring));
+      }
+    }
+    for(std::size_t y=0;y+1<rings.size();++y)
+      for(std::uint32_t x=0;x<slices;++x){
+        const auto a=rings[y][x], b=rings[y+1][x], c=rings[y+1][x+1], d=rings[y][x+1];
+        triangle(a,b,c); triangle(a,c,d);
+      }
+  } else if (type == PrimitiveType::Cylinder || type == PrimitiveType::Cone) {
+    constexpr std::uint32_t segments=48;
+    for(std::uint32_t i=0;i<segments;++i){
+      const float a=2*pi*static_cast<float>(i)/segments;
+      const float b=2*pi*static_cast<float>(i+1U)/segments;
+      const glm::vec3 p0{std::cos(a),-1,std::sin(a)};
+      const glm::vec3 p1{std::cos(b),-1,std::sin(b)};
+      const glm::vec3 top0=type==PrimitiveType::Cone?glm::vec3(0,1,0):glm::vec3(std::cos(a),1,std::sin(a));
+      const glm::vec3 top1=type==PrimitiveType::Cone?glm::vec3(0,1,0):glm::vec3(std::cos(b),1,std::sin(b));
+      const glm::vec3 n0=type==PrimitiveType::Cone?glm::normalize(glm::vec3(std::cos(a),0.5F,std::sin(a))):glm::vec3(std::cos(a),0,std::sin(a));
+      const glm::vec3 n1=type==PrimitiveType::Cone?glm::normalize(glm::vec3(std::cos(b),0.5F,std::sin(b))):glm::vec3(std::cos(b),0,std::sin(b));
+      auto v0=vertex(p0,n0,{static_cast<float>(i)/segments,0});
+      auto v1=vertex(p1,n1,{static_cast<float>(i+1U)/segments,0});
+      auto v2=vertex(top1,n1,{static_cast<float>(i+1U)/segments,1});
+      auto v3=vertex(top0,n0,{static_cast<float>(i)/segments,1});
+      triangle(v0,v1,v2); triangle(v0,v2,v3);
+      const auto centerTop=vertex({0,1,0},{0,1,0},{0.5F,0.5F});
+      const auto topRing1=vertex(top1,{0,1,0},{0.5F+0.5F*std::cos(b),0.5F+0.5F*std::sin(b)});
+      const auto topRing0=vertex(top0,{0,1,0},{0.5F+0.5F*std::cos(a),0.5F+0.5F*std::sin(a)});
+      if(type==PrimitiveType::Cylinder) triangle(centerTop,topRing0,topRing1);
+      const auto centerBottom=vertex({0,-1,0},{0,-1,0},{0.5F,0.5F});
+      const auto bottom0=vertex(p0,{0,-1,0},{0.5F+0.5F*std::cos(a),0.5F+0.5F*std::sin(a)});
+      const auto bottom1=vertex(p1,{0,-1,0},{0.5F+0.5F*std::cos(b),0.5F+0.5F*std::sin(b)});
+      triangle(centerBottom,bottom1,bottom0);
+    }
+  } else if (type == PrimitiveType::Pyramid) {
+    const glm::vec3 p[4]={{-1,-1,-1},{1,-1,-1},{1,-1,1},{-1,-1,1}};
+    const glm::vec3 top{0,1,0};
+    for(int i=0;i<4;++i){
+      const glm::vec3 a=p[i],b=p[(i+1)%4];
+      const glm::vec3 n=glm::normalize(glm::cross(b-a,top-a));
+      const auto ia=vertex(a,n,{0,0}), ib=vertex(b,n,{1,0}), it=vertex(top,n,{0.5F,1});
+      triangle(ia,ib,it);
+    }
+    const auto center=vertex({0,-1,0},{0,-1,0},{0.5F,0.5F});
+    for(int i=0;i<4;++i){
+      auto a=vertex(p[i],{0,-1,0},{0,0}), b=vertex(p[(i+1)%4],{0,-1,0},{1,0});
+      triangle(center,b,a);
+    }
+  } else if (type == PrimitiveType::Torus) {
+    constexpr std::uint32_t major=48, minor=16;
+    std::vector<std::vector<std::uint32_t>> rings;
+    for(std::uint32_t i=0;i<=major;++i){
+      const float u=2*pi*static_cast<float>(i)/major;
+      std::vector<std::uint32_t> ring;
+      for(std::uint32_t j=0;j<=minor;++j){
+        const float v=2*pi*static_cast<float>(j)/minor;
+        const glm::vec3 n{std::cos(u)*std::cos(v),std::sin(v),std::sin(u)*std::cos(v)};
+        const glm::vec3 p{(0.72F+0.28F*std::cos(v))*std::cos(u),
+                          0.28F*std::sin(v),
+                          (0.72F+0.28F*std::cos(v))*std::sin(u)};
+        ring.push_back(vertex(p,n,{static_cast<float>(i)/major,static_cast<float>(j)/minor},
+                              {-std::sin(u),0,std::cos(u)}));
+      }
+      rings.push_back(std::move(ring));
+    }
+    for(std::uint32_t i=0;i<major;++i)
+      for(std::uint32_t j=0;j<minor;++j){
+        const auto a=rings[i][j],b=rings[i+1][j],c=rings[i+1][j+1],d=rings[i][j+1];
+        triangle(a,b,c); triangle(a,c,d);
+      }
+  }
+
+  if (!geometry->vertices.empty()) {
+    geometry->boundsMin=glm::vec3(std::numeric_limits<float>::max());
+    geometry->boundsMax=glm::vec3(std::numeric_limits<float>::lowest());
+    for(const auto& v:geometry->vertices){
+      geometry->boundsMin=glm::min(geometry->boundsMin,v.position);
+      geometry->boundsMax=glm::max(geometry->boundsMax,v.position);
+    }
+  }
+  return geometry;
+}
+
 Entity& Scene::createEntity(std::string name, EntityKind kind) {
   Entity entity;
   entity.id = nextId_++;
@@ -282,6 +491,8 @@ Entity& Scene::createEntity(std::string name, EntityKind kind) {
   entity.kind = kind;
   if (kind == EntityKind::Mesh) {
     entity.meshRenderer.emplace();
+    entity.meshRenderer->primitiveType = PrimitiveType::Cube;
+    entity.meshRenderer->geometry = createPrimitiveGeometry(PrimitiveType::Cube);
     entity.material.emplace();
   }
   if (kind == EntityKind::Camera) entity.camera.emplace();
@@ -464,7 +675,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
   try {
     Json root;
     root["format"] = "RAGE Scene";
-    root["version"] = 6;
+    root["version"] = 7;
     root["entities"] = Json::array();
 
     for (const auto& entity : entities_) {
@@ -472,6 +683,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
       if (entity.meshRenderer) {
         components["meshRenderer"] = {
           {"assetPath", entity.meshRenderer->assetPath},
+          {"primitiveType", primitiveTypeName(entity.meshRenderer->primitiveType)},
           {"tint", toJson(entity.meshRenderer->tint)},
           {"castShadows", entity.meshRenderer->castShadows},
           {"receiveShadows", entity.meshRenderer->receiveShadows}
@@ -568,7 +780,7 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
     input >> root;
     const int version = root.value("version", 0);
     if (!root.is_object() || root.value("format", std::string{}) != "RAGE Scene" ||
-        (version < 1 || version > 6) || !root.contains("entities") ||
+        (version < 1 || version > 7) || !root.contains("entities") ||
         !root["entities"].is_array()) {
       throw std::runtime_error("Unsupported or invalid RAGE scene.");
     }
@@ -611,6 +823,8 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
           const auto& component = components["meshRenderer"];
           entity.meshRenderer.emplace();
           entity.meshRenderer->assetPath = component.value("assetPath", std::string{});
+          entity.meshRenderer->primitiveType = primitiveTypeFromName(
+            component.value("primitiveType", std::string("Cube")));
           entity.meshRenderer->tint = fromJson(component.value("tint", Json{}), glm::vec3(1.0F));
           entity.meshRenderer->castShadows = component.value("castShadows", true);
           entity.meshRenderer->receiveShadows = component.value("receiveShadows", true);
@@ -672,13 +886,18 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
         }
       }
 
-      if (entity.meshRenderer && !entity.meshRenderer->assetPath.empty()) {
-        const std::filesystem::path assetPath(entity.meshRenderer->assetPath);
-        if (assetPath.extension() != ".obj" && assetPath.extension() != ".OBJ") {
-          throw std::runtime_error("This build can reload OBJ assets only: " +
-                                   entity.meshRenderer->assetPath);
+      if (entity.meshRenderer) {
+        if (!entity.meshRenderer->assetPath.empty()) {
+          const std::filesystem::path assetPath(entity.meshRenderer->assetPath);
+          if (assetPath.extension() != ".obj" && assetPath.extension() != ".OBJ") {
+            throw std::runtime_error("This build can reload OBJ assets only: " +
+                                     entity.meshRenderer->assetPath);
+          }
+          entity.meshRenderer->geometry = loadObjGeometry(assetPath);
+          entity.meshRenderer->primitiveType = PrimitiveType::Cube;
+        } else {
+          entity.meshRenderer->geometry = createPrimitiveGeometry(entity.meshRenderer->primitiveType);
         }
-        entity.meshRenderer->geometry = loadObjGeometry(assetPath);
       }
 
       maximumId = std::max(maximumId, entity.id);
