@@ -3485,6 +3485,7 @@ bool VulkanContext::recordCommandBuffer(VkCommandBuffer commandBuffer, std::uint
      {"sceneDepth", RenderResourceAccess::Read},
      {"gbufferNormalRoughness", RenderResourceAccess::Read},
      {"gbufferAlbedoMetallic", RenderResourceAccess::Read},
+     {"depthHierarchy", RenderResourceAccess::Read},
      {"ssrReflection", RenderResourceAccess::Write}},
     {"Depth Hierarchy"},
     [this, commandBuffer, imageIndex, &scenePassActive,
