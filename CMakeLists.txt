@@ -88,7 +88,7 @@ add_library(rage_core
  src/assets/AssetCooker.cpp src/ui/UiSystem.cpp src/debug/CrashReporter.cpp)
 add_dependencies(rage_core rage_shaders)
 target_include_directories(rage_core PUBLIC src)
-target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json winmm ws2_32 dbghelp windowscodecs ole32)
+target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json winmm ws2_32 dbghelp windowscodecs ole32 shell32)
 target_compile_definitions(rage_core PUBLIC GLFW_INCLUDE_VULKAN GLM_FORCE_RADIANS GLM_FORCE_DEPTH_ZERO_TO_ONE)
 if(MSVC)
  target_compile_options(rage_core PRIVATE /W4 /permissive-)
