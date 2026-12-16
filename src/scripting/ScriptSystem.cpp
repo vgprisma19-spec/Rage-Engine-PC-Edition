@@ -8,6 +8,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <utility>
@@ -22,6 +23,28 @@ struct ScriptSystem::LuaContext {
 namespace {
 constexpr int kLuaInstructionBudget = 100000;
 char kLuaContextRegistryKey = 0;
+
+void* luaMemoryAllocator(void* userData, void* pointer,
+                          std::size_t oldSize, std::size_t newSize) {
+  auto* context = static_cast<ScriptSystem::LuaContext*>(userData);
+  if (!context) return nullptr;
+  const std::size_t accountedOld = pointer ? oldSize : 0U;
+  if (newSize == 0U) {
+    if (pointer) {
+      std::free(pointer);
+      context->allocatedBytes -= std::min(context->allocatedBytes, accountedOld);
+    }
+    return nullptr;
+  }
+  const std::size_t current = context->allocatedBytes -
+    std::min(context->allocatedBytes, accountedOld);
+  if (newSize > context->memoryLimitBytes ||
+      current > context->memoryLimitBytes - newSize) return nullptr;
+  void* resized = std::realloc(pointer, newSize);
+  if (!resized) return nullptr;
+  context->allocatedBytes = current + newSize;
+  return resized;
+}
 
 ScriptSystem::LuaContext* contextFor(lua_State* state) {
   lua_pushlightuserdata(state, &kLuaContextRegistryKey);
@@ -235,7 +258,7 @@ bool ScriptSystem::loadLua(std::uint64_t entityId, const std::filesystem::path& 
   candidate.context = std::make_unique<LuaContext>();
   candidate.context->scene = &scene;
   candidate.context->entityId = entityId;
-  candidate.lua = luaL_newstate();
+  candidate.lua = lua_newstate(luaMemoryAllocator, candidate.context.get());
   if (!candidate.lua) {
     if (error) *error = "Could not allocate a Lua state.";
     return false;
@@ -291,7 +314,11 @@ bool ScriptSystem::reloadLua(std::uint64_t entityId, Scene& scene, std::string* 
     if (error) *error = "Entity has no Lua script to reload.";
     return false;
   }
-  return loadLua(entityId, found->second.status.assetPath, scene, error);
+  const std::filesystem::path path = found->second.status.assetPath;
+  const bool wasEnabled = found->second.componentEnabled;
+  if (!loadLua(entityId, path, scene, error)) return false;
+  if (!wasEnabled) setEnabled(entityId, false);
+  return true;
 }
 
 bool ScriptSystem::setEnabled(std::uint64_t entityId, bool enabled) {
