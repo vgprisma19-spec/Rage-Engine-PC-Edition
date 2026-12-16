@@ -626,6 +626,8 @@ bool EditorLayer::createNewProject(Scene& scene) {
     exposureEv_ = 0.0F;
     uiScale_ = 1.0F;
     audioPreviewVolume_ = 0.8F;
+    audioPreviewPath_.clear();
+    audioLooping_ = false;
     saveProjectSettings();
     addRecentProject(manifest);
     projectManagerStatus_.clear();
@@ -685,6 +687,8 @@ bool EditorLayer::openProject(Scene& scene, const std::filesystem::path& manifes
     exposureEv_ = 0.0F;
     uiScale_ = 1.0F;
     audioPreviewVolume_ = 0.8F;
+    audioPreviewPath_.clear();
+    audioLooping_ = false;
     loadProjectSettings();
     addRecentProject(manifestPath);
     projectManagerStatus_.clear();
