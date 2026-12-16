@@ -2331,7 +2331,7 @@ bool VulkanContext::createScreenSpaceResources() {
         frame.uniformBuffer, frame.uniformMemory)) return false;
   }
 
-  std::array<VkDescriptorSetLayoutBinding, 11> bindings{};
+  std::array<VkDescriptorSetLayoutBinding, 13> bindings{};
   bindings[0].binding = 0;
   bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
   bindings[0].descriptorCount = 1;
