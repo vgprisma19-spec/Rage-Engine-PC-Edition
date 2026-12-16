@@ -10,6 +10,10 @@ layout(set = 0, binding = 0, std140) uniform ScreenSpaceData {
   vec4 viewportUvTransform;
   vec4 screenInfo;       // full-resolution width, height, reciprocal width, reciprocal height
   vec4 traceParameters;  // SSR max distance, depth thickness, SSGI radius in pixels, SSGI enabled flag (0/1)
+  mat4 previousViewProjection;
+  vec4 temporalSettings; // history valid, history weight, depth threshold, normal threshold
+  vec4 previousViewportUvTransform;
+  vec4 frameInfo;
 } ss;
 
 layout(set = 0, binding = 1) uniform sampler2D hdrScene;
@@ -19,6 +23,10 @@ layout(set = 0, binding = 4) uniform sampler2D albedoMetallic;
 layout(set = 0, binding = 5) uniform samplerCube prefilteredEnvironment;
 layout(set = 0, binding = 6) uniform sampler2D brdfIntegrationLut;
 layout(set = 0, binding = 7) uniform sampler2D depthHierarchy;
+layout(set = 0, binding = 9) uniform sampler2D previousSceneDepth;
+layout(set = 0, binding = 10) uniform sampler2D previousNormalRoughness;
+layout(set = 0, binding = 11) uniform sampler2D motionVectors;
+layout(set = 0, binding = 12) uniform sampler2D previousSsrHistory;
 
 const float PI = 3.14159265359;
 const int MAX_STEPS = 96;
@@ -53,6 +61,38 @@ float edgeFade(vec2 sceneUv) {
                max(ss.viewportUvTransform.zw, vec2(1.0e-6));
   float edge = min(min(local.x, local.y), min(1.0 - local.x, 1.0 - local.y));
   return smoothstep(0.0, 0.075, edge);
+}
+
+vec4 temporalSsrResolve(vec2 sceneUv, float currentDepth,
+                            vec3 currentNormal, vec4 currentValue) {
+  if (ss.temporalSettings.x <= 0.5) return currentValue;
+  vec4 motion = texture(motionVectors, sceneUv);
+  vec2 previousUv = sceneUv - motion.xy;
+  vec2 previousLocal = (previousUv - ss.previousViewportUvTransform.xy) /
+                       max(ss.previousViewportUvTransform.zw, vec2(1.0e-6));
+  bool insidePreviousViewport =
+    all(greaterThanEqual(previousLocal, vec2(0.001))) &&
+    all(lessThanEqual(previousLocal, vec2(0.999)));
+  if (!insidePreviousViewport || motion.w < 0.0 || motion.w > 1.0) return currentValue;
+
+  float previousDepth = texture(previousSceneDepth, previousUv).r;
+  vec3 previousNormal = normalize(texture(previousNormalRoughness, previousUv).xyz);
+  float depthTolerance = max(ss.temporalSettings.z, abs(motion.w) * 0.004);
+  if (previousDepth >= 0.999999 ||
+      abs(previousDepth - motion.w) > depthTolerance ||
+      dot(currentNormal, previousNormal) < ss.temporalSettings.w) return currentValue;
+
+  vec4 history = texture(previousSsrHistory, previousUv);
+  float velocityFade = exp(-length(motion.xy) * 160.0);
+  float historyWeight = clamp(ss.temporalSettings.y, 0.0, 0.90) *
+                        clamp(history.a, 0.0, 1.0) * velocityFade;
+  vec3 neighborhood = max(abs(currentValue.rgb) * 1.5, vec3(0.12));
+  vec3 stableHistory = clamp(history.rgb,
+                             currentValue.rgb - neighborhood,
+                             currentValue.rgb + neighborhood);
+  vec3 filtered = mix(currentValue.rgb, stableHistory, historyWeight);
+  float filteredConfidence = max(currentValue.a, history.a * historyWeight);
+  return vec4(filtered, clamp(filteredConfidence, 0.0, 1.0));
 }
 
 float depthDeltaAt(vec3 rayPosition, vec2 sceneUv, out vec3 surfacePosition) {
@@ -207,7 +247,7 @@ void main() {
   }
 
   if (!hit) {
-    outReflectionDelta = vec4(0.0);
+    outReflectionDelta = temporalSsrResolve(sceneUv, depth, normal, vec4(0.0));
     return;
   }
 
@@ -240,5 +280,7 @@ void main() {
   // Store a signed lighting delta: the compositor replaces only the fallback
   // environment specular estimate, rather than adding a second reflection layer.
   vec3 screenSpecular = hitRadiance * (fresnel * brdf.x + brdf.y);
-  outReflectionDelta = vec4(screenSpecular - environmentFallback, clamp(confidence, 0.0, 1.0));
+  outReflectionDelta = temporalSsrResolve(
+    sceneUv, depth, normal,
+    vec4(screenSpecular - environmentFallback, clamp(confidence, 0.0, 1.0)));
 }

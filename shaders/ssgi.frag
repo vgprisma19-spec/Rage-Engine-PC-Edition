@@ -25,6 +25,7 @@ layout(set = 0, binding = 6) uniform sampler2D brdfIntegrationLut;
 layout(set = 0, binding = 8) uniform sampler2D previousSsgiHistory;
 layout(set = 0, binding = 9) uniform sampler2D previousSceneDepth;
 layout(set = 0, binding = 10) uniform sampler2D previousNormalRoughness;
+layout(set = 0, binding = 11) uniform sampler2D motionVectors;
 
 const float PI = 3.14159265359;
 const int SAMPLE_COUNT = 12;
@@ -135,38 +136,37 @@ void main() {
   vec3 receiverDiffuse = receiverAlbedo * (1.0 - receiverMetallic) / PI;
   vec3 indirect = irradiance * receiverDiffuse * clamp(ss.traceParameters.w, 0.0, 2.0);
 
-  // Reproject this world-space surface into the previous camera frame. History
-  // is accepted only when the previous depth and world normal still describe
-  // the same surface, rejecting disocclusions and most moving-object ghosts.
+  // Reproject using the geometry velocity written by the opaque pass.
+  // Motion vectors include object transforms as well as camera movement, so a
+  // moving rigid object does not borrow history from the background it left.
   if (ss.temporalSettings.x > 0.5) {
-    vec4 previousClip = ss.previousViewProjection * vec4(worldPosition, 1.0);
-    if (previousClip.w > 1.0e-5) {
-      vec3 previousNdc = previousClip.xyz / previousClip.w;
-      vec2 previousUv = previousNdc.xy * 0.5 + 0.5;
-      vec2 previousLocal = (previousUv - ss.previousViewportUvTransform.xy) /
-                           max(ss.previousViewportUvTransform.zw, vec2(1.0e-6));
-      bool insidePreviousViewport =
-        all(greaterThanEqual(previousLocal, vec2(0.001))) &&
-        all(lessThanEqual(previousLocal, vec2(0.999)));
-      if (insidePreviousViewport && previousNdc.z >= 0.0 && previousNdc.z <= 1.0) {
-        float previousDepth = texture(previousSceneDepth, previousUv).r;
-        vec3 previousNormal = normalize(texture(previousNormalRoughness, previousUv).xyz);
-        float predictedDepth = previousNdc.z;
-        float depthTolerance = max(ss.temporalSettings.z,
-                                   abs(predictedDepth) * 0.004);
-        float normalAgreement = dot(normal, previousNormal);
-        bool sameSurface = previousDepth < 0.999999 &&
-          abs(previousDepth - predictedDepth) <= depthTolerance &&
-          normalAgreement >= ss.temporalSettings.w;
-        if (sameSurface) {
-          vec3 history = max(texture(previousSsgiHistory, previousUv).rgb, vec3(0.0));
-          vec3 clampRadius = max(indirect * 1.5, vec3(0.18));
-          history = clamp(history, max(indirect - clampRadius, vec3(0.0)),
-                          indirect + clampRadius);
-          float historyWeight = clamp(ss.temporalSettings.y, 0.0, 0.95);
-          if (accumulatedWeight <= 1.0e-5) historyWeight *= 0.25;
-          indirect = mix(indirect, history, historyWeight);
-        }
+    vec4 motion = texture(motionVectors, sceneUv);
+    vec2 previousUv = sceneUv - motion.xy;
+    vec2 previousLocal = (previousUv - ss.previousViewportUvTransform.xy) /
+                         max(ss.previousViewportUvTransform.zw, vec2(1.0e-6));
+    bool insidePreviousViewport =
+      all(greaterThanEqual(previousLocal, vec2(0.001))) &&
+      all(lessThanEqual(previousLocal, vec2(0.999)));
+    float predictedPreviousDepth = motion.w;
+    if (insidePreviousViewport && predictedPreviousDepth >= 0.0 &&
+        predictedPreviousDepth <= 1.0) {
+      float previousDepth = texture(previousSceneDepth, previousUv).r;
+      vec3 previousNormal = normalize(texture(previousNormalRoughness, previousUv).xyz);
+      float depthTolerance = max(ss.temporalSettings.z,
+                                 abs(predictedPreviousDepth) * 0.004);
+      float normalAgreement = dot(normal, previousNormal);
+      bool sameSurface = previousDepth < 0.999999 &&
+        abs(previousDepth - predictedPreviousDepth) <= depthTolerance &&
+        normalAgreement >= ss.temporalSettings.w;
+      if (sameSurface) {
+        vec3 history = max(texture(previousSsgiHistory, previousUv).rgb, vec3(0.0));
+        vec3 clampRadius = max(indirect * 1.5, vec3(0.18));
+        history = clamp(history, max(indirect - clampRadius, vec3(0.0)),
+                        indirect + clampRadius);
+        float velocityFade = exp(-length(motion.xy) * 180.0);
+        float historyWeight = clamp(ss.temporalSettings.y, 0.0, 0.95) * velocityFade;
+        if (accumulatedWeight <= 1.0e-5) historyWeight *= 0.25;
+        indirect = mix(indirect, history, historyWeight);
       }
     }
   }
