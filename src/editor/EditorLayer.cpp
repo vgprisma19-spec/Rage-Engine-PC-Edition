@@ -31,8 +31,7 @@ namespace rage {
 namespace {
 
 constexpr ImGuiWindowFlags Panel =
-  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove |
-  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings;
+  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
 
 constexpr float kPi = 3.14159265358979323846F;
 
@@ -430,6 +429,7 @@ struct GizmoAxisVisual {
 bool EditorLayer::initialize() {
   if (initialized_) return true;
   setTheme();
+  ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_DockingEnable;
   const char* profile = std::getenv("USERPROFILE");
   const std::filesystem::path defaultRoot = profile && *profile
     ? std::filesystem::path(profile) / "Documents" / "RAGE Projects"
@@ -491,6 +491,7 @@ void EditorLayer::render(Scene& scene, const Camera& camera, AudioSystem& audio)
     return;
   }
 
+  ImGui::DockSpaceOverViewport(ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
   const float top = 44.0F;
   const float bottom = std::clamp(display.y * 0.25F, 170.0F, 245.0F);
   const float left = std::clamp(display.x * 0.18F, 220.0F, 285.0F);
@@ -897,8 +898,8 @@ void EditorLayer::renderToolbar(Scene& scene, AudioSystem& audio) {
 }
 
 void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, float width, float height) {
-  ImGui::SetNextWindowPos({0.0F, 44.0F});
-  ImGui::SetNextWindowSize({width, height});
+  ImGui::SetNextWindowPos({0.0F, 44.0F}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::Begin("Workspace", nullptr, Panel);
   ImGui::TextDisabled("PROJECT / MAIN SCENE");
   ImGui::Separator();
@@ -1187,8 +1188,8 @@ void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, float width,
   ImGui::End();
 }
 void EditorLayer::renderInspector(Scene& scene, float width, float height, float x) {
-  ImGui::SetNextWindowPos({x, 44.0F});
-  ImGui::SetNextWindowSize({width, height});
+  ImGui::SetNextWindowPos({x, 44.0F}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::Begin("Inspector", nullptr, Panel);
   const auto renderGlobalSettings = [this]() {
     if (ImGui::CollapsingHeader("Render Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1642,8 +1643,8 @@ bool EditorLayer::viewportInputAllowed() const {
 
 void EditorLayer::renderViewport(Scene& scene, const Camera& camera,
                                  float x, float y, float width, float height) {
-  ImGui::SetNextWindowPos({x, y});
-  ImGui::SetNextWindowSize({width, height});
+  ImGui::SetNextWindowPos({x, y}, ImGuiCond_FirstUseEver);
+  ImGui::SetNextWindowSize({width, height}, ImGuiCond_FirstUseEver);
   ImGui::PushStyleColor(ImGuiCol_WindowBg, {0.0F, 0.0F, 0.0F, 0.0F});
   ImGui::Begin("Scene Viewport", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
