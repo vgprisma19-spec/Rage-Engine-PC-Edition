@@ -1602,6 +1602,7 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
   ImGui::End();
 }
 bool EditorLayer::viewportInputAllowed() const {
+  if (projectManagerOpen_ || !projectLoaded_) return false;
   // Camera input is evaluated before this frame's ImGui windows are rebuilt, so
   // use the last viewport rectangle with the current pointer position. Excluding
   // the title/toolbar strip prevents wheel zoom while clicking editor controls.
