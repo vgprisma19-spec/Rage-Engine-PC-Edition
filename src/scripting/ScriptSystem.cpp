@@ -131,6 +131,124 @@ int luaEntitySetScale(lua_State* state) {
   return 0;
 }
 
+int luaEntityGetScale(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  const Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity) return luaL_error(state, "The script's entity no longer exists.");
+  lua_pushnumber(state, entity->transform.scale.x);
+  lua_pushnumber(state, entity->transform.scale.y);
+  lua_pushnumber(state, entity->transform.scale.z);
+  return 3;
+}
+
+int luaEntitySetVisible(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity) return luaL_error(state, "The script's entity no longer exists.");
+  entity->visible = lua_toboolean(state, 1) != 0;
+  return 0;
+}
+
+int luaEntityGetVisible(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  const Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity) return luaL_error(state, "The script's entity no longer exists.");
+  lua_pushboolean(state, entity->visible);
+  return 1;
+}
+
+int luaEntitySetName(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity) return luaL_error(state, "The script's entity no longer exists.");
+  std::size_t length = 0;
+  const char* name = luaL_checklstring(state, 1, &length);
+  if (length == 0 || length > 256U) return luaL_error(state, "Entity name must contain 1 to 256 bytes.");
+  entity->name.assign(name, length);
+  return 0;
+}
+
+int luaEntityGetVelocity(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  const Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity || !entity->rigidBody)
+    return luaL_error(state, "This entity needs a Rigidbody component to read velocity.");
+  lua_pushnumber(state, entity->rigidBody->velocity.x);
+  lua_pushnumber(state, entity->rigidBody->velocity.y);
+  lua_pushnumber(state, entity->rigidBody->velocity.z);
+  return 3;
+}
+
+int luaEntitySetVelocity(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity || !entity->rigidBody)
+    return luaL_error(state, "This entity needs a Rigidbody component to set velocity.");
+  entity->rigidBody->velocity = {
+    static_cast<float>(luaL_checknumber(state, 1)),
+    static_cast<float>(luaL_checknumber(state, 2)),
+    static_cast<float>(luaL_checknumber(state, 3))
+  };
+  return 0;
+}
+
+int luaEntityApplyImpulse(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  Entity* entity = context->scene->findEntity(context->entityId);
+  if (!entity || !entity->rigidBody)
+    return luaL_error(state, "This entity needs a Rigidbody component to receive impulses.");
+  const glm::vec3 impulse{
+    static_cast<float>(luaL_checknumber(state, 1)),
+    static_cast<float>(luaL_checknumber(state, 2)),
+    static_cast<float>(luaL_checknumber(state, 3))
+  };
+  if (entity->rigidBody->dynamic) {
+    const float inverseMass = 1.0F / std::max(entity->rigidBody->mass, 0.001F);
+    entity->rigidBody->velocity += impulse * inverseMass;
+  }
+  return 0;
+}
+
+int luaSceneFindByName(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  std::size_t length = 0;
+  const char* name = luaL_checklstring(state, 1, &length);
+  for (const auto& entity : context->scene->entities()) {
+    if (entity.name.size() == length &&
+        std::equal(entity.name.begin(), entity.name.end(), name)) {
+      lua_pushinteger(state, static_cast<lua_Integer>(entity.id));
+      return 1;
+    }
+  }
+  lua_pushnil(state);
+  return 1;
+}
+
+int luaSceneExists(lua_State* state) {
+  auto* context = contextFor(state);
+  if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
+  const auto id = static_cast<std::uint64_t>(luaL_checkinteger(state, 1));
+  lua_pushboolean(state, context->scene->findEntity(id) != nullptr);
+  return 1;
+}
+
+int luaMathClamp(lua_State* state) {
+  const float value = static_cast<float>(luaL_checknumber(state, 1));
+  const float minimum = static_cast<float>(luaL_checknumber(state, 2));
+  const float maximum = static_cast<float>(luaL_checknumber(state, 3));
+  if (minimum > maximum) return luaL_error(state, "rage.math.clamp minimum must not exceed maximum.");
+  lua_pushnumber(state, std::clamp(value, minimum, maximum));
+  return 1;
+}
+
 int luaEntityGetName(lua_State* state) {
   auto* context = contextFor(state);
   if (!context || !context->scene) return luaL_error(state, "No active RAGE scene context.");
@@ -188,7 +306,34 @@ void registerRageApi(lua_State* state, ScriptSystem::LuaContext* context) {
   lua_setfield(state, -2, "set_scale");
   lua_pushcfunction(state, luaEntityGetName);
   lua_setfield(state, -2, "get_name");
+  lua_pushcfunction(state, luaEntityGetScale);
+  lua_setfield(state, -2, "get_scale");
+  lua_pushcfunction(state, luaEntitySetVisible);
+  lua_setfield(state, -2, "set_visible");
+  lua_pushcfunction(state, luaEntityGetVisible);
+  lua_setfield(state, -2, "get_visible");
+  lua_pushcfunction(state, luaEntitySetName);
+  lua_setfield(state, -2, "set_name");
+  lua_pushcfunction(state, luaEntityGetVelocity);
+  lua_setfield(state, -2, "get_velocity");
+  lua_pushcfunction(state, luaEntitySetVelocity);
+  lua_setfield(state, -2, "set_velocity");
+  lua_pushcfunction(state, luaEntityApplyImpulse);
+  lua_setfield(state, -2, "apply_impulse");
   lua_setfield(state, -2, "entity");
+
+  lua_newtable(state);
+  lua_pushcfunction(state, luaSceneFindByName);
+  lua_setfield(state, -2, "find_by_name");
+  lua_pushcfunction(state, luaSceneExists);
+  lua_setfield(state, -2, "exists");
+  lua_setfield(state, -2, "scene");
+
+  lua_newtable(state);
+  lua_pushcfunction(state, luaMathClamp);
+  lua_setfield(state, -2, "clamp");
+  lua_setfield(state, -2, "math");
+
   lua_setglobal(state, "rage");
 }
 
