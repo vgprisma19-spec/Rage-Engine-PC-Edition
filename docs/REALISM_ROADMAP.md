@@ -119,6 +119,20 @@ This roadmap orders the requested systems by technical dependency. It is a devel
 - Temporal accumulation, shadowing and multiple-scattering approximations for volumetric clouds.
 - Low/medium/high/ultra quality tiers, memory budgets and performance telemetry.
 
+### Implemented in RAGE PC 0.18 — physical sky and indirect-lighting refinement
+- Added a bounded CPU atmosphere model with Rayleigh molecular scattering, Mie phase response, exponential density profiles, an ozone absorption band, planetary ground intersection and a solar disc.
+- Atmosphere settings validate their dimensions, sample budgets, radii, scale heights, coefficients and vector inputs before generation.
+- Generates an equirectangular floating-point HDR sky and uses the existing IBL convolution path to create the environment cubemap, diffuse irradiance, GGX prefiltered reflection mips and split-sum BRDF LUT.
+- Added a Vulkan fullscreen sky pass inside the HDR scene viewport; it samples the environment cubemap with the active camera ray and is drawn before opaque geometry.
+- Existing HDR environment import remains supported and can replace the generated default atmosphere environment.
+- PBR indirect diffuse visibility now uses a coloured multi-bounce AO approximation; rough specular environment reflections use a view/roughness-aware specular-occlusion term.
+
+### Still remaining after 0.18
+- This atmosphere is a CPU-generated, single-scattering environment approximation. A GPU transmittance/multi-scattering LUT pipeline, real-time sun/weather parameter controls, aerial perspective on scene geometry, analytic night/moon lighting and volumetric fog/cloud integration are not complete.
+- Current indirect lighting remains IBL-based. The multi-bounce AO term is an approximation, not a full dynamic GI solver; no SSGI, voxel GI, path tracing or hardware ray-traced GI is implemented.
+- Reflections currently come from the HDR environment cubemap and its GGX prefilter. Screen-space reflections, planar/local probes, parallax correction and optional ray-traced reflections remain future work.
+- The new atmosphere has CPU/unit-test coverage and Vulkan shader/build integration, but visual quality and performance still require a physical GPU run across multiple hardware tiers.
+
 ## Milestone 1.3 — Runtime and production tools
 
 - Physics integration and collision debugging.
