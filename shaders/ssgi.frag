@@ -10,6 +10,10 @@ layout(set = 0, binding = 0, std140) uniform ScreenSpaceData {
   vec4 viewportUvTransform;
   vec4 screenInfo;
   vec4 traceParameters; // SSR max distance, depth thickness, SSGI radius in pixels, SSGI enabled flag (0/1)
+  mat4 previousViewProjection;
+  vec4 temporalSettings; // history valid, history weight, depth threshold, normal threshold
+  vec4 previousViewportUvTransform;
+  vec4 frameInfo;
 } ss;
 
 layout(set = 0, binding = 1) uniform sampler2D hdrScene;
@@ -18,6 +22,9 @@ layout(set = 0, binding = 3) uniform sampler2D normalRoughness;
 layout(set = 0, binding = 4) uniform sampler2D albedoMetallic;
 layout(set = 0, binding = 5) uniform samplerCube prefilteredEnvironment;
 layout(set = 0, binding = 6) uniform sampler2D brdfIntegrationLut;
+layout(set = 0, binding = 8) uniform sampler2D previousSsgiHistory;
+layout(set = 0, binding = 9) uniform sampler2D previousSceneDepth;
+layout(set = 0, binding = 10) uniform sampler2D previousNormalRoughness;
 
 const float PI = 3.14159265359;
 const int SAMPLE_COUNT = 12;
@@ -87,7 +94,8 @@ void main() {
   // stable low-cost one-bounce estimate. Visibility checks reject major leaks.
   for (int tap = 0; tap < SAMPLE_COUNT; ++tap) {
     float radial = sqrt((float(tap) + 0.5) / float(SAMPLE_COUNT));
-    float angle = float(tap) * GOLDEN_ANGLE;
+    float frameRotation = ss.frameInfo.x * 0.61803398875 * 6.28318530718;
+    float angle = float(tap) * GOLDEN_ANGLE + frameRotation;
     vec2 disk = vec2(cos(angle), sin(angle)) * radial;
     vec2 sampleUv = sceneUv + disk * pixelRadius;
     if (!insideViewport(sampleUv)) continue;
@@ -122,13 +130,46 @@ void main() {
     accumulatedWeight += geometryWeight;
   }
 
-  if (accumulatedWeight <= 1.0e-5) {
-    outIndirectDiffuse = vec4(0.0);
-    return;
-  }
-
-  vec3 irradiance = accumulatedRadiance / accumulatedWeight;
+  vec3 irradiance = accumulatedWeight > 1.0e-5
+    ? accumulatedRadiance / accumulatedWeight : vec3(0.0);
   vec3 receiverDiffuse = receiverAlbedo * (1.0 - receiverMetallic) / PI;
   vec3 indirect = irradiance * receiverDiffuse * clamp(ss.traceParameters.w, 0.0, 2.0);
+
+  // Reproject this world-space surface into the previous camera frame. History
+  // is accepted only when the previous depth and world normal still describe
+  // the same surface, rejecting disocclusions and most moving-object ghosts.
+  if (ss.temporalSettings.x > 0.5) {
+    vec4 previousClip = ss.previousViewProjection * vec4(worldPosition, 1.0);
+    if (previousClip.w > 1.0e-5) {
+      vec3 previousNdc = previousClip.xyz / previousClip.w;
+      vec2 previousUv = previousNdc.xy * 0.5 + 0.5;
+      vec2 previousLocal = (previousUv - ss.previousViewportUvTransform.xy) /
+                           max(ss.previousViewportUvTransform.zw, vec2(1.0e-6));
+      bool insidePreviousViewport =
+        all(greaterThanEqual(previousLocal, vec2(0.001))) &&
+        all(lessThanEqual(previousLocal, vec2(0.999)));
+      if (insidePreviousViewport && previousNdc.z >= 0.0 && previousNdc.z <= 1.0) {
+        float previousDepth = texture(previousSceneDepth, previousUv).r;
+        vec3 previousNormal = normalize(texture(previousNormalRoughness, previousUv).xyz);
+        float predictedDepth = previousNdc.z;
+        float depthTolerance = max(ss.temporalSettings.z,
+                                   abs(predictedDepth) * 0.004);
+        float normalAgreement = dot(normal, previousNormal);
+        bool sameSurface = previousDepth < 0.999999 &&
+          abs(previousDepth - predictedDepth) <= depthTolerance &&
+          normalAgreement >= ss.temporalSettings.w;
+        if (sameSurface) {
+          vec3 history = max(texture(previousSsgiHistory, previousUv).rgb, vec3(0.0));
+          vec3 clampRadius = max(indirect * 1.5, vec3(0.18));
+          history = clamp(history, max(indirect - clampRadius, vec3(0.0)),
+                          indirect + clampRadius);
+          float historyWeight = clamp(ss.temporalSettings.y, 0.0, 0.95);
+          if (accumulatedWeight <= 1.0e-5) historyWeight *= 0.25;
+          indirect = mix(indirect, history, historyWeight);
+        }
+      }
+    }
+  }
+
   outIndirectDiffuse = vec4(min(max(indirect, vec3(0.0)), vec3(8.0)), 1.0);
 }
