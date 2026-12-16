@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cctype>
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
@@ -1100,9 +1101,10 @@ void EditorLayer::renderHierarchy(Scene& scene, AudioSystem& audio, ScriptSystem
             scriptTarget->script.reset();
             scripts.detach(scriptTarget->id);
           }
+          saveScene(scene);
         }
 
-        if (!scriptTarget->script) {
+        if (!scriptTarget->script || scriptTarget->script->assetPath.empty()) {
           ImGui::TextWrapped("Attach a Lua file to give this entity its own lifecycle and transformation API.");
           if (ImGui::Button("CREATE LUA SCRIPT", {-1.0F, 32.0F})) {
             try {
