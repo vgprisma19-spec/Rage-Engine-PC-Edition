@@ -2556,6 +2556,8 @@ void VulkanContext::cleanupScreenSpaceResources() {
   }
   screenSpaceFrames_.clear();
   hasSsgiHistory_ = false;
+  hasPreviousSceneTransforms_ = false;
+  previousModelMatrices_.clear();
   previousSsgiHistoryImageIndex_ = 0U;
   previousViewProjection_ = glm::mat4(1.0F);
   previousViewportUvTransform_ = glm::vec4(0.0F, 0.0F, 1.0F, 1.0F);
@@ -3732,6 +3734,14 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
   shadowSettings_.debugCascadeColors = shadowSettings.debugCascadeColors;
   screenSpaceSettings_ = render::sanitizeScreenSpaceSettings(screenSpaceSettings);
 
+  std::vector<RenderInstance> frameInstances(instances.begin(), instances.end());
+  for (auto& instance : frameInstances) {
+    const auto previous = previousModelMatrices_.find(instance.entityId);
+    instance.previousModel = previous != previousModelMatrices_.end()
+      ? previous->second : instance.model;
+  }
+  instances = std::span<const RenderInstance>(frameInstances);
+
   glm::vec3 lightDirection = instances.empty()
     ? glm::vec3(-0.4F, -1.0F, -0.3F)
     : instances.front().directionalLight.direction;
@@ -3903,6 +3913,9 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
   // guarantees that the following frame reads these images after this write.
   previousSsgiHistoryImageIndex_ = imageIndex;
   previousViewProjection_ = camera_.viewProjection(std::max(viewportAspect, 0.01F));
+  for (const auto& instance : instances)
+    previousModelMatrices_[instance.entityId] = instance.model;
+  hasPreviousSceneTransforms_ = true;
   const float historyWidth = static_cast<float>(swapchainExtent_.width);
   const float historyHeight = static_cast<float>(swapchainExtent_.height);
   previousViewportUvTransform_ = {
@@ -3911,8 +3924,10 @@ bool VulkanContext::drawFrame(GLFWwindow* window, bool framebufferResized,
     std::clamp(viewportRect.z / std::max(historyWidth, 1.0F), 0.0F, 1.0F),
     std::clamp(viewportRect.w / std::max(historyHeight, 1.0F), 0.0F, 1.0F)
   };
-  hasSsgiHistory_ = screenSpaceSettings_.indirectLightingEnabled &&
-                    screenSpaceSettings_.indirectStrength > 0.0F;
+  hasSsgiHistory_ = (screenSpaceSettings_.indirectLightingEnabled &&
+                     screenSpaceSettings_.indirectStrength > 0.0F) ||
+                    (screenSpaceSettings_.reflectionsEnabled &&
+                     screenSpaceSettings_.reflectionStrength > 0.0F);
   ++screenSpaceFrameIndex_;
 
   VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
