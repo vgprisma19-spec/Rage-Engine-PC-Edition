@@ -687,8 +687,10 @@ void EditorLayer::renderInspector(Scene& scene, float width, float height, float
                          8.0F, 128.0F, "%.0f px");
       ImGui::SliderFloat("SSGI Strength", &screenSpaceSettings_.indirectStrength,
                          0.0F, 2.0F, "%.2f");
+      ImGui::SliderFloat("SSGI History Weight", &screenSpaceSettings_.indirectHistoryWeight,
+                         0.0F, 0.95F, "%.2f");
       ImGui::EndDisabled();
-      ImGui::TextWrapped("SSR replaces the environment-specular estimate where a valid screen hit exists. SSGI adds a low-resolution, depth/normal-aware one-bounce diffuse estimate. Both use raster depth buffers and work without hardware ray tracing.");
+      ImGui::TextWrapped("SSR uses a min-max depth hierarchy and falls back to environment IBL for off-screen hits. SSGI estimates one diffuse screen-space bounce and temporally reprojects compatible history using previous depth and world normals. Both run on raster-only GPUs without hardware ray tracing.");
       if (ImGui::Button("Reset Screen-Space Settings")) screenSpaceSettings_ = render::ScreenSpaceSettings{};
     }
   };
