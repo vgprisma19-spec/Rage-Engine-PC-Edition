@@ -5,6 +5,7 @@
 #include "render/ShadowSettings.hpp"
 #include "render/ScreenSpaceSettings.hpp"
 #include "scene/Scene.hpp"
+#include "ui/UiSystem.hpp"
 
 #include <cstdint>
 #include <string>
@@ -48,6 +49,7 @@ private:
 
   void renderToolbar(Scene&, AudioSystem&);
   void renderProjectManager(Scene&);
+  void renderUiDesigner();
   void renderHierarchy(Scene&, AudioSystem&, float, float);
   void renderInspector(Scene&, float, float, float);
   void renderViewport(Scene&, const Camera&, float, float, float, float);
@@ -61,6 +63,8 @@ private:
   bool createNewProject(Scene&);
   bool openProject(Scene&, const std::filesystem::path& manifestPath);
   void saveProjectSettings();
+  void saveUiCanvas();
+  void loadUiCanvas();
   void loadProjectSettings();
   void addRecentProject(const std::filesystem::path& manifestPath);
   [[nodiscard]] std::filesystem::path recentProjectsFile() const;
@@ -77,6 +81,10 @@ private:
   bool audioLooping_{false};
   float uiScale_{1.0F};
   float audioPreviewVolume_{0.8F};
+  UiCanvas uiCanvas_;
+  std::uint64_t selectedUiElement_{0};
+  std::array<char, 256> uiElementTextBuffer_{};
+  bool uiDesignerVisible_{false};
   bool projectManagerOpen_{true};
   bool projectLoaded_{false};
   int activeAssetTab_{0};
