@@ -49,8 +49,10 @@ public:
   [[nodiscard]] const ScriptStatus* status(std::uint64_t entityId) const;
   [[nodiscard]] std::size_t scriptCount() const noexcept { return scripts_.size(); }
 
-private:
+public:
   struct LuaContext;
+
+private:
   struct Entry {
     ScriptStatus status;
     std::unique_ptr<NativeScript> native;
