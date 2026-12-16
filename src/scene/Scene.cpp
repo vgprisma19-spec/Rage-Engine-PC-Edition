@@ -1,6 +1,11 @@
 #include "scene/Scene.hpp"
 
 #include <nlohmann/json.hpp>
+#include <assimp/Importer.hpp>
+#include <assimp/scene.h>
+#include <assimp/postprocess.h>
+#include <assimp/material.h>
+#include <assimp/pbrmaterial.h>
 
 #include <algorithm>
 #include <array>
@@ -446,18 +451,240 @@ void Scene::restore(const SceneSnapshot& snapshotValue) {
   if (nextId_ == 0) nextId_ = 1;
 }
 
-bool Scene::importObj(const std::filesystem::path& path, std::string* error) {
+bool Scene::importModel(const std::filesystem::path& path, std::string* error) {
+  const SceneSnapshot before = snapshot();
   try {
-    auto geometry = loadObjGeometry(path);
-    Entity& entity = createEntity(path.stem().string(), EntityKind::Mesh);
-    if (!entity.meshRenderer) entity.meshRenderer.emplace();
-    entity.meshRenderer->assetPath = portableAssetPath(path);
-    entity.meshRenderer->geometry = std::move(geometry);
+    if (!std::filesystem::is_regular_file(path)) {
+      throw std::runtime_error("Model file does not exist: " + path.string());
+    }
+
+    Assimp::Importer importer;
+    importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE,
+      aiPrimitiveType_POINT | aiPrimitiveType_LINE);
+    constexpr unsigned int flags =
+      aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_CalcTangentSpace |
+      aiProcess_JoinIdenticalVertices | aiProcess_ImproveCacheLocality |
+      aiProcess_ValidateDataStructure | aiProcess_FindInvalidData |
+      aiProcess_SortByPType | aiProcess_LimitBoneWeights | aiProcess_FlipUVs;
+    const aiScene* imported = importer.ReadFile(path.string(), flags);
+    if (!imported || !imported->mRootNode || (imported->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
+      throw std::runtime_error("Assimp could not import this model: " +
+                               std::string(importer.GetErrorString()));
+    }
+
+    const std::filesystem::path absoluteSource = std::filesystem::absolute(path);
+    const auto materialTexturePath = [&](const aiMaterial* material,
+                                         const aiScene* sourceScene,
+                                         aiTextureType requestedType,
+                                         aiTextureType fallbackType) -> std::string {
+      aiString textureName;
+      aiTextureType selectedType = requestedType;
+      if (!material || material->GetTexture(selectedType, 0, &textureName) != AI_SUCCESS) {
+        selectedType = fallbackType;
+        if (!material || material->GetTexture(selectedType, 0, &textureName) != AI_SUCCESS) return {};
+      }
+      const std::string authored = textureName.C_Str();
+      if (authored.empty()) return {};
+      if (authored[0] != '*') {
+        const std::filesystem::path referenced = std::filesystem::u8path(authored);
+        const auto resolved = referenced.is_absolute() ? referenced : absoluteSource.parent_path() / referenced;
+        return std::filesystem::absolute(resolved).lexically_normal().string();
+      }
+
+      std::size_t embeddedIndex = 0;
+      try { embeddedIndex = static_cast<std::size_t>(std::stoul(authored.substr(1))); }
+      catch (...) { return {}; }
+      if (embeddedIndex >= sourceScene->mNumTextures) return {};
+      const aiTexture* embedded = sourceScene->mTextures[embeddedIndex];
+      if (!embedded || embedded->mWidth == 0) return {};
+
+      const auto embeddedFolder = absoluteSource.parent_path() /
+        (absoluteSource.stem().string() + "_rage_embedded");
+      std::filesystem::create_directories(embeddedFolder);
+      std::string hint = embedded->achFormatHint;
+      std::transform(hint.begin(), hint.end(), hint.begin(),
+        [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+      std::filesystem::path extracted = embeddedFolder /
+        ("texture_" + std::to_string(embeddedIndex) + "." + (hint.empty() ? "bmp" : hint));
+      if (std::filesystem::exists(extracted)) return extracted.string();
+
+      if (embedded->mHeight == 0) {
+        std::ofstream output(extracted, std::ios::binary);
+        if (!output) return {};
+        output.write(reinterpret_cast<const char*>(embedded->pcData),
+                     static_cast<std::streamsize>(embedded->mWidth));
+        if (!output) return {};
+      } else {
+        // WIC can decode a simple uncompressed 32-bit BMP generated from aiTexel.
+        const std::uint32_t width = embedded->mWidth;
+        const std::uint32_t height = embedded->mHeight;
+        const std::uint64_t pixelBytes = static_cast<std::uint64_t>(width) * height * 4ULL;
+        if (width == 0 || height == 0 || pixelBytes > 512ULL * 1024ULL * 1024ULL) return {};
+        extracted.replace_extension(".bmp");
+        std::ofstream output(extracted, std::ios::binary);
+        if (!output) return {};
+        const auto put16 = [&output](std::uint16_t value) {
+          const char bytes[2]{static_cast<char>(value & 0xffU), static_cast<char>((value >> 8U) & 0xffU)};
+          output.write(bytes, 2);
+        };
+        const auto put32 = [&output](std::uint32_t value) {
+          const char bytes[4]{static_cast<char>(value & 0xffU), static_cast<char>((value >> 8U) & 0xffU),
+            static_cast<char>((value >> 16U) & 0xffU), static_cast<char>((value >> 24U) & 0xffU)};
+          output.write(bytes, 4);
+        };
+        const std::uint32_t fileBytes = static_cast<std::uint32_t>(54ULL + pixelBytes);
+        output.put('B'); output.put('M'); put32(fileBytes); put16(0); put16(0); put32(54);
+        put32(40); put32(width); put32(height); put16(1); put16(32); put32(0);
+        put32(static_cast<std::uint32_t>(pixelBytes)); put32(2835); put32(2835); put32(0); put32(0);
+        for (std::uint32_t y = height; y-- > 0;) {
+          for (std::uint32_t x = 0; x < width; ++x) {
+            const aiTexel& texel = embedded->pcData[static_cast<std::size_t>(y) * width + x];
+            const char bgra[4]{static_cast<char>(texel.b), static_cast<char>(texel.g),
+                               static_cast<char>(texel.r), static_cast<char>(texel.a)};
+            output.write(bgra, 4);
+          }
+        }
+        if (!output) return {};
+      }
+      return extracted.string();
+    };
+
+    std::function<void(const aiNode*, std::uint64_t)> importNode;
+    importNode = [&](const aiNode* sourceNode, std::uint64_t parentId) {
+      aiVector3D scaling{1.0F, 1.0F, 1.0F};
+      aiVector3D position{0.0F, 0.0F, 0.0F};
+      aiQuaternion orientation;
+      sourceNode->mTransformation.Decompose(scaling, orientation, position);
+
+      const std::string nodeName = sourceNode->mName.length > 0
+        ? sourceNode->mName.C_Str() : "Node";
+      Entity& group = createEntity(nodeName, EntityKind::Empty);
+      const std::uint64_t groupId = group.id;
+      group.transform.position = {position.x, position.y, position.z};
+      group.transform.rotation = glm::degrees(glm::eulerAngles(
+        glm::quat(orientation.w, orientation.x, orientation.y, orientation.z)));
+      group.transform.scale = {scaling.x, scaling.y, scaling.z};
+      if (parentId != 0 && !setParent(groupId, parentId, false)) {
+        throw std::runtime_error("Assimp node hierarchy contains an invalid parent relationship.");
+      }
+
+      for (unsigned int index = 0; index < sourceNode->mNumMeshes; ++index) {
+        const unsigned int meshIndex = sourceNode->mMeshes[index];
+        if (meshIndex >= imported->mNumMeshes) continue;
+        const aiMesh* sourceMesh = imported->mMeshes[meshIndex];
+        if (!sourceMesh || !sourceMesh->HasPositions() || sourceMesh->mNumVertices == 0) continue;
+        if (sourceMesh->mNumVertices > 4'000'000U) {
+          throw std::runtime_error("A mesh exceeds the current 4-million-vertex import limit.");
+        }
+
+        auto geometry = std::make_shared<MeshGeometry>();
+        geometry->vertices.reserve(sourceMesh->mNumVertices);
+        const aiVector3D zero{0.0F, 0.0F, 0.0F};
+        for (unsigned int vertexIndex = 0; vertexIndex < sourceMesh->mNumVertices; ++vertexIndex) {
+          const aiVector3D& p = sourceMesh->mVertices[vertexIndex];
+          const aiVector3D& n = sourceMesh->HasNormals() ? sourceMesh->mNormals[vertexIndex] : aiVector3D(0,1,0);
+          const aiVector3D& uv = sourceMesh->HasTextureCoords(0) ? sourceMesh->mTextureCoords[0][vertexIndex] : zero;
+          const aiVector3D& tangent = sourceMesh->HasTangentsAndBitangents()
+            ? sourceMesh->mTangents[vertexIndex] : aiVector3D(1,0,0);
+          float handedness = 1.0F;
+          if (sourceMesh->HasTangentsAndBitangents()) {
+            const aiVector3D bitangent = sourceMesh->mBitangents[vertexIndex];
+            const aiVector3D cross = n ^ tangent;
+            handedness = cross * bitangent < 0.0F ? -1.0F : 1.0F;
+          }
+          glm::vec3 color{0.78F, 0.80F, 0.86F};
+          if (sourceMesh->HasVertexColors(0)) {
+            const aiColor4D& sourceColor = sourceMesh->mColors[0][vertexIndex];
+            color = {sourceColor.r, sourceColor.g, sourceColor.b};
+          }
+          geometry->vertices.push_back({
+            {p.x, p.y, p.z}, color, glm::normalize(glm::vec3(n.x,n.y,n.z)),
+            {uv.x, uv.y}, {tangent.x,tangent.y,tangent.z,handedness}
+          });
+        }
+        for (unsigned int faceIndex = 0; faceIndex < sourceMesh->mNumFaces; ++faceIndex) {
+          const aiFace& face = sourceMesh->mFaces[faceIndex];
+          if (face.mNumIndices != 3) continue;
+          for (unsigned int corner = 0; corner < 3; ++corner) {
+            const unsigned int vertexIndex = face.mIndices[corner];
+            if (vertexIndex >= sourceMesh->mNumVertices) {
+              throw std::runtime_error("Assimp returned an out-of-range mesh index.");
+            }
+            geometry->indices.push_back(vertexIndex);
+          }
+        }
+        if (geometry->indices.empty()) continue;
+        geometry->boundsMin = glm::vec3(std::numeric_limits<float>::max());
+        geometry->boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
+        for (const auto& vertex : geometry->vertices) {
+          geometry->boundsMin = glm::min(geometry->boundsMin, vertex.position);
+          geometry->boundsMax = glm::max(geometry->boundsMax, vertex.position);
+        }
+
+        const std::string meshName = sourceMesh->mName.length > 0
+          ? sourceMesh->mName.C_Str() : "Mesh_" + std::to_string(meshIndex);
+        Entity& meshEntity = createEntity(meshName, EntityKind::Mesh);
+        const std::uint64_t meshEntityId = meshEntity.id;
+        meshEntity.meshRenderer->assetPath = std::filesystem::absolute(path).lexically_normal().string();
+        meshEntity.meshRenderer->geometry = std::move(geometry);
+        if (!setParent(meshEntityId, groupId, false)) {
+          throw std::runtime_error("Could not attach imported mesh to its source node.");
+        }
+
+        if (sourceMesh->mMaterialIndex < imported->mNumMaterials && meshEntity.material) {
+          const aiMaterial* sourceMaterial = imported->mMaterials[sourceMesh->mMaterialIndex];
+          aiColor4D baseColor;
+          if (aiGetMaterialColor(sourceMaterial, AI_MATKEY_BASE_COLOR, &baseColor) != AI_SUCCESS) {
+            aiGetMaterialColor(sourceMaterial, AI_MATKEY_COLOR_DIFFUSE, &baseColor);
+          }
+          if (sourceMaterial && sourceMaterial->Get(AI_MATKEY_BASE_COLOR, baseColor) != AI_SUCCESS) {
+            sourceMaterial->Get(AI_MATKEY_COLOR_DIFFUSE, baseColor);
+          }
+          if (baseColor.a >= 0.0F) {
+            meshEntity.material->baseColor = {baseColor.r, baseColor.g, baseColor.b, baseColor.a};
+          }
+          float metallic = meshEntity.material->metallic;
+          float roughness = meshEntity.material->roughness;
+          if (sourceMaterial) {
+            sourceMaterial->Get(AI_MATKEY_METALLIC_FACTOR, metallic);
+            sourceMaterial->Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness);
+            aiColor3D emissive;
+            if (sourceMaterial->Get(AI_MATKEY_COLOR_EMISSIVE, emissive) == AI_SUCCESS) {
+              meshEntity.material->emissiveColor = {emissive.r, emissive.g, emissive.b};
+            }
+            meshEntity.material->baseColorTexture = materialTexturePath(
+              sourceMaterial, imported, aiTextureType_BASE_COLOR, aiTextureType_DIFFUSE);
+            meshEntity.material->normalTexture = materialTexturePath(
+              sourceMaterial, imported, aiTextureType_NORMALS, aiTextureType_HEIGHT);
+            meshEntity.material->metallicRoughnessTexture = materialTexturePath(
+              sourceMaterial, imported, aiTextureType_UNKNOWN, aiTextureType_SPECULAR);
+          }
+          meshEntity.material->metallic = std::clamp(metallic, 0.0F, 1.0F);
+          meshEntity.material->roughness = std::clamp(roughness, 0.02F, 1.0F);
+        }
+      }
+
+      for (unsigned int child = 0; child < sourceNode->mNumChildren; ++child) {
+        importNode(sourceNode->mChildren[child], groupId);
+      }
+    };
+
+    Entity& modelRoot = createEntity(path.stem().string(), EntityKind::Empty);
+    const std::uint64_t rootId = modelRoot.id;
+    importNode(imported->mRootNode, rootId);
+    if (entities_.size() == before.entities.size() + 2U) {
+      throw std::runtime_error("The selected file contains no renderable triangle meshes.");
+    }
     return true;
   } catch (const std::exception& exception) {
+    restore(before);
     if (error) *error = exception.what();
     return false;
   }
+}
+
+bool Scene::importObj(const std::filesystem::path& path, std::string* error) {
+  return importModel(path, error);
 }
 
 bool Scene::save(const std::filesystem::path& path, std::string* error) const {
