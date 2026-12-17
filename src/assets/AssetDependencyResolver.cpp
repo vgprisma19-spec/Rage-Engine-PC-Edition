@@ -379,7 +379,11 @@ public:
     // OBJ's MTL map paths are relative to the material-library file, not
     // consistently to the OBJ file. processObj/processMtl resolve that chain
     // with the correct base directory, so do not reinterpret it through Assimp.
-    if (lower(modelFile.extension().string()) == ".obj") return true;
+    const std::string extension = lower(modelFile.extension().string());
+    // The dedicated glTF JSON parser below resolves every external buffer and
+    // image URI directly from the document. Avoid a second interpretation of
+    // the same URIs by Assimp, which may normalize paths differently per build.
+    if (extension == ".obj" || extension == ".gltf") return true;
     Assimp::Importer importer;
     const aiScene* scene = importer.ReadFile(modelFile.string(), aiProcess_ValidateDataStructure);
     if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
@@ -452,6 +456,7 @@ bool AssetDependencyResolver::resolve(const std::filesystem::path& modelFile,
                                       const std::filesystem::path& assetRoot,
                                       AssetDependencyReport& report,
                                       std::string* error) const {
+  if (error) error->clear();
   try {
     std::error_code ec;
     const auto absoluteRoot = std::filesystem::absolute(assetRoot, ec).lexically_normal();
@@ -498,8 +503,20 @@ bool AssetDependencyResolver::resolve(const std::filesystem::path& modelFile,
 
     ResolverState state(canonicalRoot, report, error);
     std::filesystem::path ignored;
-    if (!state.addFile(canonicalModel, AssetDependencyKind::Model, ignored)) return false;
-    if (!state.processAssimpTextures(canonicalModel) || !state.drain() || state.failed()) {
+    if (!state.addFile(canonicalModel, AssetDependencyKind::Model, ignored)) {
+      if (error && error->empty()) *error = "Could not register the selected model in the asset dependency graph.";
+      return false;
+    }
+    if (!state.processAssimpTextures(canonicalModel)) {
+      if (error && error->empty()) *error = "Assimp dependency scanning stopped without reporting a reason.";
+      return false;
+    }
+    if (!state.drain()) {
+      if (error && error->empty()) *error = "Format-specific dependency scanning stopped without reporting a reason.";
+      return false;
+    }
+    if (state.failed()) {
+      if (error && error->empty()) *error = "Asset dependency scanning failed without a diagnostic message.";
       return false;
     }
 
