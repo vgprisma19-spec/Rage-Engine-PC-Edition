@@ -21,7 +21,7 @@ RAGE is an independent native Windows game-engine project inspired by the ambiti
 - Data-driven Render Graph that validates resource dependencies and schedules frame passes.
 - Per-entity, per-frame Vulkan uniform descriptors for material and lighting data.
 - Per-material shading selection: direct-lit PBR, three-band Toon and Unlit.
-- Layered PBR controls: clearcoat GGX lobe, clearcoat roughness, wetness-driven roughness response and dust tint/roughness response; values are stored in scene format v6.
+- Layered PBR controls: clearcoat GGX lobe, clearcoat roughness, wetness-driven roughness response and dust tint/roughness response; values are stored in scene format v9.
 - OBJ import reads vt UVs and position/UV/normal face references, supports positive and negative indices, and generates tangent/bitangent handedness per triangle.
 - Vulkan mesh vertices carry UV and tangent data; imported meshes and the editor cube expose five vertex attributes.
 - Windows min/max macros are disabled before GLFW/Vulkan headers to keep standard-library `std::min` / `std::max` calls compatible with MSVC.
@@ -80,7 +80,7 @@ Camera wheel input is bounded; scrolling over the viewport toolbar or an active 
 - In Content Browser → MODELS, import supported formats through Assimp 6.0.6: OBJ, FBX, glTF 2.0, GLB 2.0, USD/USDA/USDC/USDZ, COLLADA/DAE and X3D XML, plus the built-in VRML97 / X3D Classic geometry reader.
 - Model import creates a root entity and preserves source-node hierarchy and local transforms. Imported mesh entities retain the source model path and mesh index so scene reload can reconstruct their geometry.
 - Mesh conversion currently includes positions, normals, UV0, tangents/handedness, vertex colours, triangle indices and basic PBR material factors. Embedded textures are extracted to a sidecar folder next to the source model.
-- Scene serialization format v8 stores imported model references and material/texture references.
+- Scene serialization format v9 stores imported model references and material/texture references with explicit scene-relative path markers; versions v1–v8 remain readable.
 
 The 0.21 importer is designed around static triangle meshes. Skeletal skinning and imported animation clips are not yet consumed by the runtime. External sidecar files, glTF buffers/images and USD layers are not yet fully repackaged into a self-contained project; keep source files and their dependencies together. See `docs/PC_0_21_ASSET_PIPELINE_UI_SCRIPTING_CLOUDS.md` for the precise implemented scope and limitations.
 
