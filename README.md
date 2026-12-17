@@ -157,3 +157,10 @@ The mobile Phase 4.2 graphics archive is a reference for porting the atmosphere/
 - Procedural 3D volumetric cloud ray marching over the HDR sky, with self-shadowing and per-project controls.
 
 See [PC 0.21 implementation notes](docs/PC_0_21_ASSET_PIPELINE_UI_SCRIPTING_CLOUDS.md) for supported features and importer/runtime limitations.
+
+
+## Portable asset packaging (0.22)
+
+The 0.22 asset dependency resolver can discover project-local glTF JSON buffer and image URIs, OBJ material-library references, MTL texture map references, and external texture paths exposed by Assimp materials. It can package the source model and discovered files while preserving their paths relative to the configured project asset root. Data URIs and embedded model textures remain inside their source files and are not copied as separate dependencies.
+
+The resolver rejects missing files, remote or absolute URIs, symbolic links, and references that escape the configured asset root. This avoids silently producing incomplete packages or copying files from arbitrary locations. USD layer composition, arbitrary FBX sidecar conventions, and dependencies hidden in unsupported application-specific metadata are not claimed as fully resolved in this initial slice. Run the package manifest validator after transfer to detect missing or accidentally modified files.

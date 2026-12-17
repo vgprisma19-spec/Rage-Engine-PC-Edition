@@ -40,3 +40,18 @@ The checksum is intended to detect accidental changes or corruption. FNV-1a is n
 4. Add an asset database and deterministic cooking for runtime builds.
 
 These follow-ups must preserve backward compatibility with existing `.ragescene` files and keep the current importer behavior intact.
+
+## Model dependency resolver
+
+The resolver scans supported dependency declarations before packaging a model:
+
+- glTF JSON `buffers[].uri` and `images[].uri`, including percent-decoded relative paths. Embedded `data:` URIs are intentionally skipped.
+- OBJ `mtllib` references.
+- MTL texture directives such as `map_Kd`, `map_Ks`, `map_Ke`, `map_Bump`, `bump`, `norm`, `disp`, `decal` and `refl`, including common map options and quoted paths.
+- External material texture paths exposed by Assimp for other supported model formats.
+
+`AssetDependencyResolver::cookModel` stages only the model and discovered project-local dependencies, then uses the existing package cooker to create a manifest. The original project tree is not modified.
+
+The resolver rejects missing dependencies, absolute or remote URIs, symbolic links and path traversal outside the configured asset root. It does not claim complete USD layer traversal or every application-specific FBX sidecar convention. Those formats require dedicated dependency adapters before they can be considered fully portable.
+
+The dedicated `rage_model_asset_dependency_resolution` CTest verifies glTF buffer/image discovery, percent-encoded paths, OBJ-to-MTL-to-texture chains, package validation, missing-resource failure and traversal rejection.
