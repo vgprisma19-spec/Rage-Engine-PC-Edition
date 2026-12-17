@@ -66,7 +66,9 @@ int main() {
     std::string error;
     const bool gltfResolved = resolver.resolve(assets / "Models" / "Robot.gltf", assets,
                                                gltfReport, &error);
-    require(gltfResolved, "glTF dependency resolution failed: " + error);
+    require(gltfResolved, "glTF dependency resolution failed: " +
+            (error.empty() ? std::string("<no diagnostic supplied>") : error));
+    require(error.empty(), "Successful glTF resolution must clear the previous diagnostic.");
     require(gltfReport.dependencies.size() == 3U,
             "glTF report must contain the model, external buffer and external image.");
     require(hasDependency(gltfReport, "Models/Robot.gltf", rage::AssetDependencyKind::Model),
@@ -76,6 +78,21 @@ int main() {
     require(hasDependency(gltfReport, "Textures/albedo map.png", rage::AssetDependencyKind::Texture),
             "glTF percent-encoded image URI must be decoded.");
 
+    // Cook the glTF package as well as resolving it. This catches path changes
+    // introduced by staging and proves the external buffer/image remain beside
+    // the model in the cooked directory with their original relative layout.
+    rage::CookedAssetPackage gltfPackage;
+    rage::AssetDependencyReport cookedGltfReport;
+    require(resolver.cookModel(assets / "Models" / "Robot.gltf", assets, output,
+                               "portable/robot", gltfPackage, &cookedGltfReport, &error),
+            "Cooking glTF dependency package failed: " +
+            (error.empty() ? std::string("<no diagnostic supplied>") : error));
+    require(gltfPackage.files.size() == 3U,
+            "Cooked glTF package must contain model, external buffer and external image.");
+    require(fs::exists(gltfPackage.destinationRoot / "Models/Robot.gltf") &&
+            fs::exists(gltfPackage.destinationRoot / "Buffers/robot.bin") &&
+            fs::exists(gltfPackage.destinationRoot / "Textures/albedo map.png"),
+            "Cooked glTF package must preserve all relative dependency paths.");
     rage::AssetDependencyReport relativeGltfReport;
     const bool relativeGltfResolved = resolver.resolve(
       "Models/Robot.gltf", assets, relativeGltfReport, &error);
