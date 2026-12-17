@@ -123,8 +123,11 @@ bool decodeLocalUri(const std::string& authored,
     if (error) *error = "Network asset URI cannot be packaged: " + authored;
     return false;
   }
+  std::string uriPath = authored;
+  const auto suffixBeforeDecode = uriPath.find_first_of("?#");
+  if (suffixBeforeDecode != std::string::npos) uriPath.resize(suffixBeforeDecode);
   std::string decoded;
-  if (!percentDecode(authored, decoded)) {
+  if (!percentDecode(uriPath, decoded)) {
     if (error) *error = "Asset URI contains invalid percent encoding: " + authored;
     return false;
   }
@@ -345,7 +348,8 @@ public:
     }
     static const std::set<std::string> textureDirectives{
       "map_ka", "map_kd", "map_ks", "map_ke", "map_ns", "map_d",
-      "map_bump", "bump", "norm", "disp", "decal", "refl"
+      "map_bump", "map_pr", "map_pm", "map_ps", "map_ao", "map_an",
+      "map_norm", "bump", "norm", "disp", "decal", "refl"
     };
     std::string line;
     std::size_t lineNumber = 0;
@@ -374,6 +378,10 @@ public:
   }
 
   bool processAssimpTextures(const std::filesystem::path& modelFile) {
+    // OBJ's MTL map paths are relative to the material-library file, not
+    // consistently to the OBJ file. processObj/processMtl resolve that chain
+    // with the correct base directory, so do not reinterpret it through Assimp.
+    if (lower(modelFile.extension().string()) == ".obj") return true;
     Assimp::Importer importer;
     const aiScene* scene = importer.ReadFile(modelFile.string(), aiProcess_ValidateDataStructure);
     if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
@@ -452,7 +460,9 @@ bool AssetDependencyResolver::resolve(const std::filesystem::path& modelFile,
     if (ec || !std::filesystem::is_directory(canonicalRoot, ec) || ec) {
       throw std::runtime_error("Asset root must be an existing readable directory.");
     }
-    const auto canonicalModel = std::filesystem::canonical(modelFile, ec);
+    const auto modelCandidate = modelFile.is_absolute()
+      ? modelFile.lexically_normal() : (canonicalRoot / modelFile).lexically_normal();
+    const auto canonicalModel = std::filesystem::canonical(modelCandidate, ec);
     if (ec || !std::filesystem::is_regular_file(canonicalModel, ec) || ec) {
       throw std::runtime_error("Model source must be an existing regular file.");
     }
@@ -466,7 +476,8 @@ bool AssetDependencyResolver::resolve(const std::filesystem::path& modelFile,
 
     ResolverState state(canonicalRoot, report, error);
     std::filesystem::path ignored;
-    if (!state.addFile(canonicalModel, AssetDependencyKind::Model, ignored)) return false;
+    // Pass the original candidate to retain symlink detection before canonicalization.
+    if (!state.addFile(modelCandidate, AssetDependencyKind::Model, ignored)) return false;
     if (!state.processAssimpTextures(canonicalModel) || !state.drain() || state.failed()) {
       return false;
     }
