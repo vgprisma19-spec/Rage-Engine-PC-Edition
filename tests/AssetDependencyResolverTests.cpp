@@ -75,6 +75,10 @@ int main() {
     require(hasDependency(gltfReport, "Textures/albedo map.png", rage::AssetDependencyKind::Texture),
             "glTF percent-encoded image URI must be decoded.");
 
+    rage::AssetDependencyReport relativeGltfReport;
+    require(resolver.resolve("Models/Robot.gltf", assets, relativeGltfReport, &error),
+            "Asset-root-relative model paths must be accepted: " + error);
+
     rage::AssetDependencyReport objReport;
     require(resolver.resolve(assets / "Models" / "Props" / "crate.obj", assets,
                              objReport, &error), "OBJ dependency resolution failed: " + error);

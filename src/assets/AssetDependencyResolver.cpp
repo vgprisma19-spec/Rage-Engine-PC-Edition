@@ -131,8 +131,6 @@ bool decodeLocalUri(const std::string& authored,
     if (error) *error = "Asset URI contains invalid percent encoding: " + authored;
     return false;
   }
-  const auto suffix = decoded.find_first_of("?#");
-  if (suffix != std::string::npos) decoded.resize(suffix);
   if (decoded.empty()) {
     if (error) *error = "Asset URI resolves to an empty local path.";
     return false;
