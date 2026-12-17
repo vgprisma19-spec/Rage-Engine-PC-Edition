@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -221,6 +222,106 @@ int main() {
     rage::Scene x3dvReloaded;
     requireWithError([&] { return x3dvReloaded.load(x3dvScenePath,&error); }, error, "Reloading X3D scene failed");
     require(meshCount(x3dvReloaded)==1U,"X3D Classic geometry must reload from the source asset.");
+
+    // Version 9 stores absolute imported paths relative to the scene file,
+    // so moving the complete project folder keeps model and texture references valid.
+    const fs::path portableProject = root / "portable_project";
+    const fs::path portableModels = portableProject / "Assets" / "Models";
+    const fs::path portableScenes = portableProject / "Scenes";
+    const fs::path portableObj = portableModels / "portable.obj";
+    const fs::path portableMtl = portableModels / "portable.mtl";
+    const fs::path portableTexture = portableModels / "albedo.png";
+    fs::create_directories(portableScenes);
+    {
+      std::ofstream obj(portableObj);
+      obj << "mtllib portable.mtl\\n"
+             "v 0 0 0\\n"
+             "v 1 0 0\\n"
+             "v 0 1 0\\n"
+             "usemtl Painted\\n"
+             "f 1 2 3\\n";
+      std::ofstream mtl(portableMtl);
+      mtl << "newmtl Painted\\n"
+             "Kd 0.8 0.5 0.2\\n"
+             "map_Kd albedo.png\\n";
+      std::ofstream texture(portableTexture, std::ios::binary);
+      texture << "texture";
+    }
+    rage::Scene portableScene;
+    requireWithError([&] { return portableScene.importModel(portableObj,&error); },
+                     error, "Portable OBJ import failed");
+    const fs::path portableScenePath = portableScenes / "Portable.ragescene";
+    requireWithError([&] { return portableScene.save(portableScenePath,&error); },
+                     error, "Saving portable scene failed");
+
+    nlohmann::json portableJson;
+    {
+      std::ifstream input(portableScenePath);
+      input >> portableJson;
+    }
+    require(portableJson.value("version", 0) == 9,
+            "New scenes must use serialization version 9.");
+    bool sawPortableModelReference = false;
+    bool sawPortableTextureReference = false;
+    for (auto& entity : portableJson["entities"]) {
+      auto& components = entity["components"];
+      if (components.contains("meshRenderer")) {
+        const auto stored = components["meshRenderer"].value("assetPath", std::string{});
+        if (stored.rfind("@scene/", 0) == 0) sawPortableModelReference = true;
+      }
+      if (components.contains("material")) {
+        const auto stored = components["material"].value("baseColorTexture", std::string{});
+        if (stored.rfind("@scene/", 0) == 0) sawPortableTextureReference = true;
+      }
+    }
+    require(sawPortableModelReference,
+            "Scene version 9 must store model references relative to the scene.");
+    require(sawPortableTextureReference,
+            "Scene version 9 must store material texture references relative to the scene.");
+
+    // Older version 8 scenes keep their absolute path interpretation.
+    auto legacyJson = portableJson;
+    legacyJson["version"] = 8;
+    for (auto& entity : legacyJson["entities"]) {
+      auto& components = entity["components"];
+      if (components.contains("meshRenderer"))
+        components["meshRenderer"]["assetPath"] = portableObj.string();
+      if (components.contains("material"))
+        components["material"]["baseColorTexture"] = portableTexture.string();
+    }
+    const fs::path legacyScenePath = portableScenes / "LegacyV8.ragescene";
+    {
+      std::ofstream output(legacyScenePath);
+      output << legacyJson.dump(2);
+    }
+    rage::Scene legacyScene;
+    requireWithError([&] { return legacyScene.load(legacyScenePath,&error); },
+                     error, "Loading legacy version 8 scene failed");
+    require(meshCount(legacyScene) == 1U,
+            "Legacy version 8 scene must still reload its model.");
+
+    const fs::path movedProject = root / "relocated_project";
+    fs::rename(portableProject, movedProject);
+    rage::Scene movedScene;
+    const fs::path movedScenePath = movedProject / "Scenes" / "Portable.ragescene";
+    requireWithError([&] { return movedScene.load(movedScenePath,&error); },
+                     error, "Loading moved version 9 project failed");
+    require(meshCount(movedScene) == 1U,
+            "Moved version 9 project must reload imported geometry.");
+    bool foundMovedModel = false;
+    bool foundMovedTexture = false;
+    for (const auto& entity : movedScene.entities()) {
+      if (entity.meshRenderer) {
+        foundMovedModel = fs::path(entity.meshRenderer->assetPath) ==
+                          movedProject / "Assets" / "Models" / "portable.obj";
+      }
+      if (entity.material && !entity.material->baseColorTexture.empty()) {
+        foundMovedTexture = fs::path(entity.material->baseColorTexture) ==
+                            movedProject / "Assets" / "Models" / "albedo.png";
+      }
+    }
+    require(foundMovedModel, "Moved scene must resolve its model under the new project root.");
+    require(foundMovedTexture, "Moved scene must resolve its material texture under the new project root.");
 
     fs::remove_all(root);
     std::cout << "Model importer tests passed: OBJ, glTF 2.0, GLB 2.0, VRML97, X3D Classic and scene reload.\n";

@@ -17,7 +17,7 @@ RAGE is an independent native Windows game-engine project inspired by the ambiti
 - Camera input is updated before the editor draws selection bounds and gizmos, so camera motion and overlay projection use the same frame matrix. Wheel input is disabled over the toolbar and active ImGui widgets.
 - Manipulator pivots use the mesh bounds centre; rotate/scale preserve that centre for imported meshes with off-centre source origins.
 - Selection-box edges are clipped in Vulkan homogeneous clip space before perspective division to prevent detached yellow segments near camera clipping planes.
-- Versioned .ragescene scene save/load (format v6, including layered material properties and Rigid Body data; formats v1–v5 remain supported).
+- Versioned .ragescene scene save/load (format v9, including layered material properties, Rigid Body data and scene-relative model/material/script references; formats v1–v8 remain supported).
 - Data-driven Render Graph that validates resource dependencies and schedules frame passes.
 - Per-entity, per-frame Vulkan uniform descriptors for material and lighting data.
 - Per-material shading selection: direct-lit PBR, three-band Toon and Unlit.
@@ -164,3 +164,7 @@ See [PC 0.21 implementation notes](docs/PC_0_21_ASSET_PIPELINE_UI_SCRIPTING_CLOU
 The 0.22 asset dependency resolver can discover project-local glTF JSON buffer and image URIs, OBJ material-library references, MTL texture map references, and external texture paths exposed by Assimp materials. It can package the source model and discovered files while preserving their paths relative to the configured project asset root. Data URIs and embedded model textures remain inside their source files and are not copied as separate dependencies.
 
 The resolver rejects missing files, remote or absolute URIs, symbolic links, and references that escape the configured asset root. This avoids silently producing incomplete packages or copying files from arbitrary locations. USD layer composition, arbitrary FBX sidecar conventions, and dependencies hidden in unsupported application-specific metadata are not claimed as fully resolved in this initial slice. Run the package manifest validator after transfer to detect missing or accidentally modified files.
+
+## Portable scene references (0.22)
+
+New `.ragescene` files use serialization version 9. Absolute model, material texture and script paths are stored with an explicit `@scene/` prefix and a path relative to the scene file. When the project folder is moved, the loader resolves these references against the new scene location. Existing scene files from versions 1–8 remain readable with their original path behavior.

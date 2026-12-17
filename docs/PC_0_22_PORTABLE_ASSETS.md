@@ -55,3 +55,11 @@ The resolver scans supported dependency declarations before packaging a model:
 The resolver rejects missing dependencies, absolute or remote URIs, symbolic links and path traversal outside the configured asset root. It does not claim complete USD layer traversal or every application-specific FBX sidecar convention. Those formats require dedicated dependency adapters before they can be considered fully portable.
 
 The dedicated `rage_model_asset_dependency_resolution` CTest verifies glTF buffer/image discovery, percent-encoded paths, OBJ-to-MTL-to-texture chains, package validation, missing-resource failure and traversal rejection.
+
+## Project-relative scene references
+
+- New scene saves use serialization version 9.
+- Absolute model, material texture and script paths are stored as explicit `@scene/` paths relative to the scene file.
+- Version 9 loading resolves only the explicit marker, avoiding reinterpretation of older unmarked relative paths.
+- Version 1–8 compatibility remains in place.
+- The model importer test verifies that a project containing an OBJ, MTL and texture can be moved to a different directory and reopened, and that a legacy v8 scene with absolute paths still loads.

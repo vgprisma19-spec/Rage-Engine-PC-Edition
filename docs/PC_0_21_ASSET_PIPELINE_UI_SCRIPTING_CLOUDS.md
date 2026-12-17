@@ -14,7 +14,7 @@ RAGE now uses Assimp 6.0.6 as its main scene/model importer. The Content Browser
 - X3D XML
 - Other Assimp importers enabled by the upstream default importer set, including common interchange formats
 
-Import creates an Empty model root and a hierarchy of source nodes, preserving local transforms. Each imported triangle mesh becomes an entity parented under its source node. Positions, normals, UV0, tangents/handedness, vertex colours, triangulated indices and basic PBR material values are converted to RAGE mesh/material data. Embedded textures are extracted into a sidecar folder beside the source asset. Each mesh stores both its source file path and source-mesh index; scene serialization version 8 reloads mesh data from the original file after a project is reopened.
+Import creates an Empty model root and a hierarchy of source nodes, preserving local transforms. Each imported triangle mesh becomes an entity parented under its source node. Positions, normals, UV0, tangents/handedness, vertex colours, triangulated indices and basic PBR material values are converted to RAGE mesh/material data. Embedded textures are extracted into a sidecar folder beside the source asset. Each mesh stores both its source file path and source-mesh index; scene serialization versions 8 and 9 reload mesh data from the original file after a project is reopened. Version 9 stores absolute model, material texture and script references relative to the scene file using an explicit `@scene/` path marker, so moving the complete project folder does not preserve stale machine-specific absolute paths.
 
 ### VRML and X3D scope
 
@@ -69,3 +69,9 @@ The Windows x64 CTest suite now includes:
 - the existing scene, primitive, render graph, atmosphere, IBL, camera, shadow and engine foundation tests.
 
 A successful CMake configure is not a passing build. The latest workflow must complete compilation, CTest and artifact upload before this milestone is treated as CI-validated. Visual cloud quality, UI interaction on a running window, USDZ/FBX sample compatibility and GPU performance still require manual Windows/GPU testing.
+
+## Scene portability update in 0.22
+
+RAGE 0.22 writes new `.ragescene` documents as format version 9. Model source paths, material texture paths and script paths that were absolute at save time are serialized as `@scene/<relative-path>`. The loader resolves only this explicit marker against the new scene directory. Unmarked paths preserve their existing behavior, and scene formats v1–v8 remain accepted.
+
+The Windows model importer test creates an OBJ/MTL/texture project, saves it, verifies the explicit path markers, converts a copy to legacy v8 with absolute references, then moves the v9 project directory and verifies that both geometry and the base-color texture resolve from the relocated project.

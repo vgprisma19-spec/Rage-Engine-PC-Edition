@@ -30,6 +30,44 @@ namespace {
 
 using Json = nlohmann::json;
 
+std::string storeSceneRelativePath(const std::string& authored,
+                                   const std::filesystem::path& sceneFile) {
+  if (authored.empty() || authored.rfind("builtin://", 0) == 0 ||
+      authored.rfind("@scene/", 0) == 0) return authored;
+  const std::filesystem::path assetPath = std::filesystem::u8path(authored);
+  if (!assetPath.is_absolute()) return authored;
+
+  std::error_code ec;
+  auto sceneDirectory = sceneFile.parent_path();
+  if (sceneDirectory.empty()) sceneDirectory = std::filesystem::current_path(ec);
+  if (ec) return authored;
+  sceneDirectory = std::filesystem::absolute(sceneDirectory, ec).lexically_normal();
+  if (ec) return authored;
+  const auto absoluteAsset = std::filesystem::absolute(assetPath, ec).lexically_normal();
+  if (ec) return authored;
+  const auto relative = absoluteAsset.lexically_relative(sceneDirectory);
+  if (relative.empty()) return authored;
+  return "@scene/" + relative.generic_string();
+}
+
+std::string resolveSceneRelativePath(const std::string& stored,
+                                     const std::filesystem::path& sceneFile,
+                                     int version) {
+  constexpr std::size_t markerLength = 7U;
+  if (version < 9 || stored.rfind("@scene/", 0) != 0) return stored;
+  const auto relative = std::filesystem::u8path(stored.substr(markerLength));
+  if (relative.is_absolute() || relative.has_root_name() || relative.has_root_directory()) {
+    throw std::runtime_error("Scene-relative asset reference must be a relative path.");
+  }
+  std::error_code ec;
+  auto sceneDirectory = sceneFile.parent_path();
+  if (sceneDirectory.empty()) sceneDirectory = std::filesystem::current_path(ec);
+  if (ec) throw std::runtime_error("Could not resolve scene directory: " + ec.message());
+  sceneDirectory = std::filesystem::absolute(sceneDirectory, ec).lexically_normal();
+  if (ec) throw std::runtime_error("Could not resolve scene directory: " + ec.message());
+  return (sceneDirectory / relative).lexically_normal().string();
+}
+
 Json toJson(const glm::vec3& value) {
   return Json::array({value.x, value.y, value.z});
 }
@@ -1005,14 +1043,14 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
   try {
     Json root;
     root["format"] = "RAGE Scene";
-    root["version"] = 8;
+    root["version"] = 9;
     root["entities"] = Json::array();
 
     for (const auto& entity : entities_) {
       Json components = Json::object();
       if (entity.meshRenderer) {
         components["meshRenderer"] = {
-          {"assetPath", entity.meshRenderer->assetPath},
+          {"assetPath", storeSceneRelativePath(entity.meshRenderer->assetPath, path)},
           {"assetMeshIndex", entity.meshRenderer->assetMeshIndex},
           {"tint", toJson(entity.meshRenderer->tint)},
           {"castShadows", entity.meshRenderer->castShadows},
@@ -1032,11 +1070,11 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
           {"clearcoatRoughness", entity.material->clearcoatRoughness},
           {"wetness", entity.material->wetness},
           {"dustAmount", entity.material->dustAmount},
-          {"baseColorTexture", entity.material->baseColorTexture},
-          {"normalTexture", entity.material->normalTexture},
-          {"metallicRoughnessTexture", entity.material->metallicRoughnessTexture},
-          {"occlusionTexture", entity.material->occlusionTexture},
-          {"emissiveTexture", entity.material->emissiveTexture}
+          {"baseColorTexture", storeSceneRelativePath(entity.material->baseColorTexture, path)},
+          {"normalTexture", storeSceneRelativePath(entity.material->normalTexture, path)},
+          {"metallicRoughnessTexture", storeSceneRelativePath(entity.material->metallicRoughnessTexture, path)},
+          {"occlusionTexture", storeSceneRelativePath(entity.material->occlusionTexture, path)},
+          {"emissiveTexture", storeSceneRelativePath(entity.material->emissiveTexture, path)}
         };
       }
       if (entity.camera) {
@@ -1057,7 +1095,7 @@ bool Scene::save(const std::filesystem::path& path, std::string* error) const {
       }
       if (entity.script) {
         components["script"] = {
-          {"assetPath", entity.script->assetPath},
+          {"assetPath", storeSceneRelativePath(entity.script->assetPath, path)},
           {"enabled", entity.script->enabled}
         };
       }
@@ -1116,7 +1154,7 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
     input >> root;
     const int version = root.value("version", 0);
     if (!root.is_object() || root.value("format", std::string{}) != "RAGE Scene" ||
-        (version < 1 || version > 8) || !root.contains("entities") ||
+        (version < 1 || version > 9) || !root.contains("entities") ||
         !root["entities"].is_array()) {
       throw std::runtime_error("Unsupported or invalid RAGE scene.");
     }
@@ -1226,6 +1264,19 @@ bool Scene::load(const std::filesystem::path& path, std::string* error) {
           entity.rigidBody->velocity = fromJson(component.value("velocity", Json{}), glm::vec3(0.0F));
           entity.rigidBody->dynamic = component.value("dynamic", true);
         }
+      }
+
+      const auto resolveStoredAssetPath = [&](std::string& storedPath) {
+        if (!storedPath.empty()) storedPath = resolveSceneRelativePath(storedPath, path, version);
+      };
+      if (entity.meshRenderer) resolveStoredAssetPath(entity.meshRenderer->assetPath);
+      if (entity.script) resolveStoredAssetPath(entity.script->assetPath);
+      if (entity.material) {
+        resolveStoredAssetPath(entity.material->baseColorTexture);
+        resolveStoredAssetPath(entity.material->normalTexture);
+        resolveStoredAssetPath(entity.material->metallicRoughnessTexture);
+        resolveStoredAssetPath(entity.material->occlusionTexture);
+        resolveStoredAssetPath(entity.material->emissiveTexture);
       }
 
       if (entity.meshRenderer && !entity.meshRenderer->assetPath.empty()) {
