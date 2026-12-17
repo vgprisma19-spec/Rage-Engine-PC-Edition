@@ -404,6 +404,30 @@ std::optional<std::filesystem::path> chooseProjectParentFolder() {
   return std::filesystem::path(folder.data());
 }
 
+std::optional<std::filesystem::path> chooseAssetDependencyRootFolder() {
+  BROWSEINFOW info{};
+  info.lpszTitle = L"Choose the folder containing the model and its dependencies";
+  info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+  PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&info);
+  if (!selected) return std::nullopt;
+  std::array<wchar_t, MAX_PATH> folder{};
+  const bool ok = SHGetPathFromIDListW(selected, folder.data()) == TRUE;
+  CoTaskMemFree(selected);
+  if (!ok) return std::nullopt;
+  return std::filesystem::path(folder.data());
+}
+
+const char* dependencyKindLabel(AssetDependencyKind kind) {
+  switch (kind) {
+    case AssetDependencyKind::Model: return "MODEL";
+    case AssetDependencyKind::Buffer: return "BUFFER";
+    case AssetDependencyKind::MaterialLibrary: return "MATERIAL";
+    case AssetDependencyKind::Texture: return "TEXTURE";
+    case AssetDependencyKind::ExternalResource: return "RESOURCE";
+  }
+  return "UNKNOWN";
+}
+
 std::optional<std::filesystem::path> chooseWaveFile() {
   std::array<wchar_t, 32768> filename{};
   const wchar_t filter[] = L"WAV audio (*.wav)\0*.wav\0All files (*.*)\0*.*\0\0";
@@ -626,7 +650,7 @@ bool EditorLayer::createNewProject(Scene& scene) {
     nlohmann::json project{
       {"schemaVersion", 1},
       {"name", projectName},
-      {"engineVersion", "0.21.0"},
+      {"engineVersion", "0.22.0"},
       {"startupScene", "Assets/Scenes/Main.ragescene"}
     };
     {
@@ -2403,46 +2427,146 @@ void EditorLayer::renderContentBrowser(Scene& scene, float x, float y, float wid
     if (ImGui::Button("IMPORT 3D MODEL...", {150.0F, 27.0F})) {
       const auto selectedFile = chooseModelFile();
       if (selectedFile) {
-        const SceneSnapshot before = scene.snapshot();
-        const std::size_t firstImportedEntity = scene.entities().size();
-        try {
-          std::string importError;
-          if (scene.importModel(*selectedFile, &importError)) {
-            selectedEntity_ = 0;
-            for (std::size_t index = firstImportedEntity; index < scene.entities().size(); ++index) {
-              const auto& entity = scene.entities()[index];
-              if (entity.meshRenderer) selectedEntity_ = entity.id;
-            }
-            recordCommand(scene, before, "Import 3D model");
-            statusMessage_ = "Imported " + selectedFile->filename().string() +
-              " with Assimp. Source file and external dependencies remain linked at their original path.";
-          } else {
-            statusMessage_ = "Model import failed: " + importError;
-          }
-
-          // Keep a project-local copy for packaging and Content Browser visibility.
-          // The scene's source link remains absolute so external .bin/.mtl/texture files
-          // continue to resolve even when the input format uses sidecar dependencies.
-          if (selectedFile->parent_path() != folder) {
-            std::filesystem::create_directories(folder);
-            auto destination = folder / selectedFile->filename();
-            if (std::filesystem::exists(destination)) {
-              const auto stem = selectedFile->stem().string();
-              const auto extension = selectedFile->extension().string();
-              unsigned int suffix = 1;
-              do {
-                destination = folder / (stem + "_" + std::to_string(suffix++) + extension);
-              } while (std::filesystem::exists(destination));
-            }
-            std::filesystem::copy_file(*selectedFile, destination, std::filesystem::copy_options::none);
-          }
-        } catch (const std::exception& exception) {
-          statusMessage_ = "Model import failed: " + std::string(exception.what());
-        }
+        pendingModelFile_ = *selectedFile;
+        pendingAssetRoot_ = selectedFile->parent_path();
+        pendingDependencyReport_ = {};
+        AssetDependencyResolver resolver;
+        pendingDependenciesReady_ = resolver.resolve(
+          pendingModelFile_, pendingAssetRoot_, pendingDependencyReport_,
+          &pendingDependencyError_);
+        dependencyPreviewOpen_ = true;
+        ImGui::OpenPopup("Package Model Dependencies");
       }
     }
     ImGui::SameLine();
   }
+  if (dependencyPreviewOpen_ &&
+      ImGui::BeginPopupModal("Package Model Dependencies", &dependencyPreviewOpen_,
+                             ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::TextWrapped("RAGE will collect this model and its referenced local files into the project.");
+    ImGui::Separator();
+    ImGui::Text("MODEL: %s", pendingModelFile_.filename().string().c_str());
+    ImGui::TextWrapped("SOURCE ROOT: %s", pendingAssetRoot_.string().c_str());
+
+    if (!pendingDependenciesReady_) {
+      ImGui::Spacing();
+      ImGui::TextColored({1.0F, 0.48F, 0.32F, 1.0F}, "DEPENDENCIES COULD NOT BE RESOLVED");
+      ImGui::TextWrapped("%s", pendingDependencyError_.c_str());
+    } else {
+      ImGui::Text("DEPENDENCIES FOUND: %zu",
+                  pendingDependencyReport_.dependencies.size());
+      if (ImGui::BeginChild("ModelDependencyPreview", {590.0F, 210.0F}, true)) {
+        for (const auto& dependency : pendingDependencyReport_.dependencies) {
+          std::error_code sizeError;
+          const auto bytes = std::filesystem::file_size(dependency.sourcePath, sizeError);
+          const auto relative = dependency.relativePath.generic_string();
+          if (!sizeError) {
+            ImGui::Text("%-9s  %s  (%.2f KB)", dependencyKindLabel(dependency.kind),
+                        relative.c_str(), static_cast<double>(bytes) / 1024.0);
+          } else {
+            ImGui::Text("%-9s  %s", dependencyKindLabel(dependency.kind), relative.c_str());
+          }
+        }
+      }
+      ImGui::EndChild();
+    }
+
+    ImGui::Spacing();
+    if (ImGui::Button("CHANGE SOURCE ROOT...", {190.0F, 28.0F})) {
+      const auto newRoot = chooseAssetDependencyRootFolder();
+      if (newRoot) {
+        pendingAssetRoot_ = *newRoot;
+        AssetDependencyResolver resolver;
+        pendingDependenciesReady_ = resolver.resolve(
+          pendingModelFile_, pendingAssetRoot_, pendingDependencyReport_,
+          &pendingDependencyError_);
+      }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("CANCEL", {100.0F, 28.0F})) {
+      pendingModelFile_.clear();
+      pendingAssetRoot_.clear();
+      pendingDependencyReport_ = {};
+      pendingDependencyError_.clear();
+      pendingDependenciesReady_ = false;
+      dependencyPreviewOpen_ = false;
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!pendingDependenciesReady_);
+    if (ImGui::Button("PACKAGE + IMPORT", {170.0F, 28.0F})) {
+      try {
+        std::string folderName = pendingModelFile_.stem().string();
+        for (char& value : folderName) {
+          const unsigned char character = static_cast<unsigned char>(value);
+          if (!(std::isalnum(character) || value == '_' || value == '-' || value == ' '))
+            value = '_';
+        }
+        if (folderName.empty() || folderName == "." || folderName == "..")
+          folderName = "ImportedModel";
+
+        auto packageName = folderName;
+        std::filesystem::path relativeDestination = std::filesystem::path("Models") / packageName;
+        unsigned int suffix = 1;
+        while (std::filesystem::exists(projectAssets / relativeDestination)) {
+          packageName = folderName + "_" + std::to_string(suffix++);
+          relativeDestination = std::filesystem::path("Models") / packageName;
+        }
+
+        AssetDependencyResolver resolver;
+        CookedAssetPackage package;
+        AssetDependencyReport packagedReport;
+        std::string packageError;
+        if (!resolver.cookModel(pendingModelFile_, pendingAssetRoot_, projectAssets,
+                                relativeDestination, package, &packagedReport,
+                                &packageError)) {
+          throw std::runtime_error(packageError.empty()
+            ? "Could not create the portable model package." : packageError);
+        }
+
+        const auto modelRelative = packagedReport.modelPath.lexically_relative(
+          packagedReport.assetRoot);
+        if (modelRelative.empty() || *modelRelative.begin() == "..") {
+          std::filesystem::remove_all(package.destinationRoot);
+          throw std::runtime_error("Resolved model path is outside the package root.");
+        }
+        const auto packagedModel = package.destinationRoot / modelRelative;
+        const SceneSnapshot before = scene.snapshot();
+        const std::size_t firstImportedEntity = scene.entities().size();
+        std::string importError;
+        if (!scene.importModel(packagedModel, &importError)) {
+          std::filesystem::remove_all(package.destinationRoot);
+          throw std::runtime_error(importError.empty()
+            ? "The packaged model could not be imported into the scene." : importError);
+        }
+
+        selectedEntity_ = 0;
+        for (std::size_t index = firstImportedEntity; index < scene.entities().size(); ++index) {
+          const auto& entity = scene.entities()[index];
+          if (entity.meshRenderer) selectedEntity_ = entity.id;
+        }
+        recordCommand(scene, before, "Import packaged 3D model");
+        statusMessage_ = "Imported " + pendingModelFile_.filename().string() +
+          " with " + std::to_string(package.files.size()) +
+          " packaged files. Portable assets: " +
+          (package.destinationRoot.lexically_relative(projectAssets)).generic_string();
+
+        pendingModelFile_.clear();
+        pendingAssetRoot_.clear();
+        pendingDependencyReport_ = {};
+        pendingDependencyError_.clear();
+        pendingDependenciesReady_ = false;
+        dependencyPreviewOpen_ = false;
+        ImGui::CloseCurrentPopup();
+      } catch (const std::exception& exception) {
+        pendingDependencyError_ = exception.what();
+        statusMessage_ = "Portable model import failed: " + pendingDependencyError_;
+      }
+    }
+    ImGui::EndDisabled();
+    ImGui::EndPopup();
+  }
+
   if (ImGui::Button("ADD", {82.0F, 27.0F})) {
     try {
       std::filesystem::create_directories(folder);

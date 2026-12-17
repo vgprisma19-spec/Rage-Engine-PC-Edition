@@ -454,18 +454,42 @@ bool AssetDependencyResolver::resolve(const std::filesystem::path& modelFile,
                                       std::string* error) const {
   try {
     std::error_code ec;
-    const auto canonicalRoot = std::filesystem::canonical(assetRoot, ec);
-    if (ec || !std::filesystem::is_directory(canonicalRoot, ec) || ec) {
-      throw std::runtime_error("Asset root must be an existing readable directory.");
+    const auto absoluteRoot = std::filesystem::absolute(assetRoot, ec).lexically_normal();
+    if (ec) throw std::runtime_error("Could not resolve asset root: " + ec.message());
+    const auto rootStatus = std::filesystem::symlink_status(absoluteRoot, ec);
+    if (ec || std::filesystem::is_symlink(rootStatus) ||
+        !std::filesystem::is_directory(rootStatus)) {
+      throw std::runtime_error("Asset root must be an existing directory and cannot be a symbolic link.");
     }
+    const auto canonicalRoot = std::filesystem::canonical(absoluteRoot, ec);
+    if (ec) throw std::runtime_error("Could not canonicalize asset root: " + ec.message());
+
     const auto modelCandidate = modelFile.is_absolute()
-      ? modelFile.lexically_normal() : (canonicalRoot / modelFile).lexically_normal();
+      ? std::filesystem::absolute(modelFile, ec).lexically_normal()
+      : (absoluteRoot / modelFile).lexically_normal();
+    if (ec) throw std::runtime_error("Could not resolve model path: " + ec.message());
+    const auto relativeModel = modelCandidate.lexically_relative(absoluteRoot);
+    if (relativeModel.empty() || *relativeModel.begin() == "..") {
+      throw std::runtime_error("Model source is outside the selected asset root.");
+    }
+
+    // Reject symlinks in the user-selected model path before canonicalizing it.
+    auto cursor = absoluteRoot;
+    for (const auto& component : relativeModel) {
+      cursor /= component;
+      const auto status = std::filesystem::symlink_status(cursor, ec);
+      if (ec) throw std::runtime_error("Could not inspect model path: " + ec.message());
+      if (std::filesystem::is_symlink(status)) {
+        throw std::runtime_error("Model source path contains a symbolic link: " + cursor.string());
+      }
+    }
+
     const auto canonicalModel = std::filesystem::canonical(modelCandidate, ec);
     if (ec || !std::filesystem::is_regular_file(canonicalModel, ec) || ec) {
       throw std::runtime_error("Model source must be an existing regular file.");
     }
     if (!isWithin(canonicalRoot, canonicalModel)) {
-      throw std::runtime_error("Model source is outside the project asset root.");
+      throw std::runtime_error("Resolved model source is outside the selected asset root.");
     }
 
     report = {};
@@ -474,8 +498,7 @@ bool AssetDependencyResolver::resolve(const std::filesystem::path& modelFile,
 
     ResolverState state(canonicalRoot, report, error);
     std::filesystem::path ignored;
-    // Pass the original candidate to retain symlink detection before canonicalization.
-    if (!state.addFile(modelCandidate, AssetDependencyKind::Model, ignored)) return false;
+    if (!state.addFile(canonicalModel, AssetDependencyKind::Model, ignored)) return false;
     if (!state.processAssimpTextures(canonicalModel) || !state.drain() || state.failed()) {
       return false;
     }

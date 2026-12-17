@@ -168,3 +168,7 @@ The resolver rejects missing files, remote or absolute URIs, symbolic links, and
 ## Portable scene references (0.22)
 
 New `.ragescene` files use serialization version 9. Absolute model, material texture and script paths are stored with an explicit `@scene/` prefix and a path relative to the scene file. When the project folder is moved, the loader resolves these references against the new scene location. Existing scene files from versions 1–8 remain readable with their original path behavior.
+
+## Content Browser model packaging (0.22)
+
+The Models tab now previews the model's local dependencies before import. Users can change the source root when sidecar files live in a parent folder, then package the model and all discovered dependencies into a unique folder under `Assets/Models`. The active scene imports the project-local packaged model path rather than keeping a link to the original download location.

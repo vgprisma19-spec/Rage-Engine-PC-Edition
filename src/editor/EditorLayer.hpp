@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets/AssetDependencyResolver.hpp"
 #include "audio/AudioSystem.hpp"
 #include "render/Camera.hpp"
 #include "render/CloudSettings.hpp"
@@ -101,6 +102,12 @@ private:
   bool projectManagerOpen_{true};
   bool projectLoaded_{false};
   int activeAssetTab_{0};
+  std::filesystem::path pendingModelFile_;
+  std::filesystem::path pendingAssetRoot_;
+  AssetDependencyReport pendingDependencyReport_;
+  std::string pendingDependencyError_;
+  bool pendingDependenciesReady_{false};
+  bool dependencyPreviewOpen_{false};
   float viewportAspect_{16.0F / 9.0F};
   glm::vec4 viewportRect_{0.0F};
 

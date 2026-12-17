@@ -63,3 +63,9 @@ The dedicated `rage_model_asset_dependency_resolution` CTest verifies glTF buffe
 - Version 9 loading resolves only the explicit marker, avoiding reinterpretation of older unmarked relative paths.
 - Version 1–8 compatibility remains in place.
 - The model importer test verifies that a project containing an OBJ, MTL and texture can be moved to a different directory and reopened, and that a legacy v8 scene with absolute paths still loads.
+
+## Content Browser import workflow
+
+The Models tab now resolves a selected model before importing it into the scene. A dependency preview lists each discovered local file and its role. If the selected model's dependencies live above or outside its containing folder, the user can choose a broader source root and resolve again.
+
+The **Package + Import** action stages the model and discovered files, cooks them into a unique directory under `Assets/Models`, validates the generated manifest through the existing cooker, and imports the packaged model path into the active scene. On scene-import failure, the newly created package directory is removed so a broken import does not leave an orphaned asset folder.
