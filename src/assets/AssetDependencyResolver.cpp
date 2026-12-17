@@ -419,7 +419,10 @@ public:
 
   bool drain() {
     for (std::size_t index = 0; index < queue_.size(); ++index) {
-      const auto& file = queue_[index];
+      // Scanning a file can append newly discovered dependencies to queue_.
+      // Copy the current path before dispatch so vector growth cannot
+      // invalidate a reference held by processGltf/processObj/processMtl.
+      const std::filesystem::path file = queue_[index];
       const std::string extension = lower(file.extension().string());
       if (extension == ".gltf") {
         if (!processGltf(file)) return false;

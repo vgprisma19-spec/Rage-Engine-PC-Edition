@@ -42,8 +42,9 @@ int main() {
     // glTF external buffers and images: data URIs are embedded and skipped,
     // while percent-encoded local filenames are resolved and packaged.
     writeText(assets / "Models" / "Robot.gltf",
-      R"({"asset":{"version":"2.0"},"buffers":[{"uri":"../Buffers/robot.bin","byteLength":4},{"uri":"data:application/octet-stream;base64,AAAA"}],"images":[{"uri":"../Textures/albedo%20map.png"}]})");
+      R"({"asset":{"version":"2.0"},"buffers":[{"uri":"../Buffers/robot.bin","byteLength":4},{"uri":"../Buffers/robot-extra.bin","byteLength":4},{"uri":"data:application/octet-stream;base64,AAAA"}],"images":[{"uri":"../Textures/albedo%20map.png"}]})");
     writeText(assets / "Buffers" / "robot.bin", "mesh");
+    writeText(assets / "Buffers" / "robot-extra.bin", "mesh-extra");
     writeText(assets / "Textures" / "albedo map.png", "rgba");
 
     // OBJ -> MTL -> texture chain, including a common MTL map option.
@@ -69,12 +70,14 @@ int main() {
     require(gltfResolved, "glTF dependency resolution failed: " +
             (error.empty() ? std::string("<no diagnostic supplied>") : error));
     require(error.empty(), "Successful glTF resolution must clear the previous diagnostic.");
-    require(gltfReport.dependencies.size() == 3U,
-            "glTF report must contain the model, external buffer and external image.");
+    require(gltfReport.dependencies.size() == 4U,
+            "glTF report must contain the model, both external buffers and the external image.");
     require(hasDependency(gltfReport, "Models/Robot.gltf", rage::AssetDependencyKind::Model),
             "glTF source model must be included.");
     require(hasDependency(gltfReport, "Buffers/robot.bin", rage::AssetDependencyKind::Buffer),
             "glTF external buffer must be discovered.");
+    require(hasDependency(gltfReport, "Buffers/robot-extra.bin", rage::AssetDependencyKind::Buffer),
+            "A second glTF external buffer must be discovered after the dependency queue grows.");
     require(hasDependency(gltfReport, "Textures/albedo map.png", rage::AssetDependencyKind::Texture),
             "glTF percent-encoded image URI must be decoded.");
 
@@ -87,10 +90,11 @@ int main() {
                                "portable/robot", gltfPackage, &cookedGltfReport, &error),
             "Cooking glTF dependency package failed: " +
             (error.empty() ? std::string("<no diagnostic supplied>") : error));
-    require(gltfPackage.files.size() == 3U,
-            "Cooked glTF package must contain model, external buffer and external image.");
+    require(gltfPackage.files.size() == 4U,
+            "Cooked glTF package must contain model, both external buffers and external image.");
     require(fs::exists(gltfPackage.destinationRoot / "Models/Robot.gltf") &&
             fs::exists(gltfPackage.destinationRoot / "Buffers/robot.bin") &&
+            fs::exists(gltfPackage.destinationRoot / "Buffers/robot-extra.bin") &&
             fs::exists(gltfPackage.destinationRoot / "Textures/albedo map.png"),
             "Cooked glTF package must preserve all relative dependency paths.");
     rage::AssetDependencyReport relativeGltfReport;
