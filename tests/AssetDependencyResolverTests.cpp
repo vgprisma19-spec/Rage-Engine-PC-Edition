@@ -64,8 +64,9 @@ int main() {
     rage::AssetDependencyResolver resolver;
     rage::AssetDependencyReport gltfReport;
     std::string error;
-    require(resolver.resolve(assets / "Models" / "Robot.gltf", assets,
-                             gltfReport, &error), "glTF dependency resolution failed: " + error);
+    const bool gltfResolved = resolver.resolve(assets / "Models" / "Robot.gltf", assets,
+                                               gltfReport, &error);
+    require(gltfResolved, "glTF dependency resolution failed: " + error);
     require(gltfReport.dependencies.size() == 3U,
             "glTF report must contain the model, external buffer and external image.");
     require(hasDependency(gltfReport, "Models/Robot.gltf", rage::AssetDependencyKind::Model),
@@ -76,12 +77,15 @@ int main() {
             "glTF percent-encoded image URI must be decoded.");
 
     rage::AssetDependencyReport relativeGltfReport;
-    require(resolver.resolve("Models/Robot.gltf", assets, relativeGltfReport, &error),
+    const bool relativeGltfResolved = resolver.resolve(
+      "Models/Robot.gltf", assets, relativeGltfReport, &error);
+    require(relativeGltfResolved,
             "Asset-root-relative model paths must be accepted: " + error);
 
     rage::AssetDependencyReport objReport;
-    require(resolver.resolve(assets / "Models" / "Props" / "crate.obj", assets,
-                             objReport, &error), "OBJ dependency resolution failed: " + error);
+    const bool objResolved = resolver.resolve(assets / "Models" / "Props" / "crate.obj",
+                                              assets, objReport, &error);
+    require(objResolved, "OBJ dependency resolution failed: " + error);
     require(hasDependency(objReport, "Materials/crate.mtl",
                           rage::AssetDependencyKind::MaterialLibrary),
             "OBJ material library must be discovered.");
@@ -94,9 +98,10 @@ int main() {
 
     rage::CookedAssetPackage package;
     rage::AssetDependencyReport cookedReport;
-    require(resolver.cookModel(assets / "Models" / "Props" / "crate.obj", assets,
-                               output, "portable/crate", package, &cookedReport, &error),
-            "Cooking OBJ dependency package failed: " + error);
+    const bool objCooked = resolver.cookModel(
+      assets / "Models" / "Props" / "crate.obj", assets, output,
+      "portable/crate", package, &cookedReport, &error);
+    require(objCooked, "Cooking OBJ dependency package failed: " + error);
     require(package.files.size() == 4U,
             "Cooked OBJ package must contain model, MTL and both textures.");
     require(package.sourceRoot == fs::canonical(assets),

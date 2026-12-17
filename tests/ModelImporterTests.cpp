@@ -231,6 +231,7 @@ int main() {
     const fs::path portableObj = portableModels / "portable.obj";
     const fs::path portableMtl = portableModels / "portable.mtl";
     const fs::path portableTexture = portableModels / "albedo.png";
+    fs::create_directories(portableModels);
     fs::create_directories(portableScenes);
     {
       std::ofstream obj(portableObj);
