@@ -209,10 +209,10 @@ int main() {
     const fs::path x3dvPath=root/"triangle.x3dv";
     {
       std::ofstream x3dv(x3dvPath);
-      x3dv << "#X3D V3.3 utf8\\n"
+      x3dv << "#X3D V3.3 utf8\n"
               "Shape { geometry IndexedFaceSet { "
               "coord Coordinate { point [ 0 0 0, 1 0 0, 0 1 0 ] } "
-              "coordIndex [ 0, 1, 2, -1 ] } }\\n";
+              "coordIndex [ 0, 1, 2, -1 ] } }\n";
     }
     rage::Scene x3dvScene;
     requireWithError([&] { return x3dvScene.importModel(x3dvPath,&error); }, error, "X3D Classic import failed");
@@ -234,16 +234,16 @@ int main() {
     fs::create_directories(portableScenes);
     {
       std::ofstream obj(portableObj);
-      obj << "mtllib portable.mtl\\n"
-             "v 0 0 0\\n"
-             "v 1 0 0\\n"
-             "v 0 1 0\\n"
-             "usemtl Painted\\n"
-             "f 1 2 3\\n";
+      obj << "mtllib portable.mtl\n"
+             "v 0 0 0\n"
+             "v 1 0 0\n"
+             "v 0 1 0\n"
+             "usemtl Painted\n"
+             "f 1 2 3\n";
       std::ofstream mtl(portableMtl);
-      mtl << "newmtl Painted\\n"
-             "Kd 0.8 0.5 0.2\\n"
-             "map_Kd albedo.png\\n";
+      mtl << "newmtl Painted\n"
+             "Kd 0.8 0.5 0.2\n"
+             "map_Kd albedo.png\n";
       std::ofstream texture(portableTexture, std::ios::binary);
       texture << "texture";
     }
