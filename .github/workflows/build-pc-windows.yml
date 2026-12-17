@@ -2,7 +2,9 @@ name: RAGE PC Edition - Windows x64 Build
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - "feature/rage-pc-0.22-*"
     paths-ignore:
       - "docs/**"
       - "references/**"

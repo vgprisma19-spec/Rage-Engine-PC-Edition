@@ -74,12 +74,24 @@ void testEcsAndUi() {
 void testAssetCooker() {
   const auto root = std::filesystem::temp_directory_path() / "rage_asset_cooker_test";
   const auto source = root / "source.bin";
+  const auto sourceAssets = root / "source_assets";
   const auto output = root / "cooked";
   std::filesystem::create_directories(root);
   {
     std::ofstream file(source, std::ios::binary);
     file << "asset-data";
   }
+  std::filesystem::create_directories(sourceAssets / "buffers");
+  std::filesystem::create_directories(sourceAssets / "textures");
+  {
+    std::ofstream model(sourceAssets / "scene.gltf", std::ios::binary);
+    model << "{\"asset\":{\"version\":\"2.0\"}}";
+    std::ofstream buffer(sourceAssets / "buffers" / "scene.bin", std::ios::binary);
+    buffer << "mesh-buffer";
+    std::ofstream texture(sourceAssets / "textures" / "albedo.png", std::ios::binary);
+    texture << "texture-data";
+  }
+
   rage::AssetCooker cooker;
   rage::CookedAsset result;
   std::string error;
@@ -87,6 +99,26 @@ void testAssetCooker() {
   CHECK(std::filesystem::exists(result.destination));
   CHECK(result.sizeBytes == 10);
   CHECK(!cooker.cookFile(source, output, "../escape.bin", result, &error));
+
+  rage::CookedAssetPackage package;
+  CHECK(cooker.cookDirectory(sourceAssets, output, "portable/project-assets",
+                             package, &error));
+  CHECK(package.files.size() == 3);
+  CHECK(package.totalSizeBytes > 0);
+  CHECK(std::filesystem::exists(package.manifestPath));
+  CHECK(std::filesystem::exists(package.destinationRoot / "buffers" / "scene.bin"));
+  CHECK(std::filesystem::exists(package.destinationRoot / "textures" / "albedo.png"));
+  CHECK(cooker.validatePackage(package.destinationRoot, &error));
+  CHECK(!cooker.cookDirectory(sourceAssets, output, "../escape",
+                              package, &error));
+
+  {
+    std::ofstream corrupt(package.destinationRoot / "textures" / "albedo.png",
+                          std::ios::binary | std::ios::app);
+    corrupt << "corrupted";
+  }
+  CHECK(!cooker.validatePackage(package.destinationRoot, &error));
+  CHECK(error.find("mismatch") != std::string::npos);
   std::filesystem::remove_all(root);
 }
 

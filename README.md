@@ -1,4 +1,4 @@
-# RAGE Engine — PC Edition 0.19 (Screen-Space Reflections and Global Illumination)
+# RAGE Engine — PC Edition 0.21 (Asset Pipeline, Lua, UI Designer and Volumetric Clouds)
 
 RAGE is an independent native Windows game-engine project inspired by the ambition of large open-world rendering technology. Its PC runtime and editor are being designed around C++20 and Vulkan. The goal is a scalable high-realism renderer, not a mobile renderer stretched to a desktop window.
 
@@ -77,10 +77,12 @@ Camera wheel input is bounded; scrolling over the viewport toolbar or an active 
 - The Inspector remains synchronized with the selected entity's transform.
 - **Ctrl+Z / Ctrl+Y:** undo / redo gizmo edits, Inspector edits, entity create/delete and OBJ import operations.
 - **Material → Shading Model:** choose PBR, TOON or UNLIT for each mesh.
-- In Content Browser → MODELS, choose **IMPORT OBJ** to copy a Wavefront OBJ into `Assets/Models` and create a scene entity.
-- Imported OBJ meshes are rendered with dedicated Vulkan vertex/index buffers and selected by ray/triangle intersection.
+- In Content Browser → MODELS, import supported formats through Assimp 6.0.6: OBJ, FBX, glTF 2.0, GLB 2.0, USD/USDA/USDC/USDZ, COLLADA/DAE and X3D XML, plus the built-in VRML97 / X3D Classic geometry reader.
+- Model import creates a root entity and preserves source-node hierarchy and local transforms. Imported mesh entities retain the source model path and mesh index so scene reload can reconstruct their geometry.
+- Mesh conversion currently includes positions, normals, UV0, tangents/handedness, vertex colours, triangle indices and basic PBR material factors. Embedded textures are extracted to a sidecar folder next to the source model.
+- Scene serialization format v8 stores imported model references and material/texture references.
 
-This milestone imports Wavefront OBJ geometry (positions, normals and polygon faces triangulated on import). FBX, glTF, MTL material extraction and texture assignment are not supported yet. The imported OBJ asset path is stored in the scene file and reloaded when the scene is opened.
+The 0.21 importer is designed around static triangle meshes. Skeletal skinning and imported animation clips are not yet consumed by the runtime. External sidecar files, glTF buffers/images and USD layers are not yet fully repackaged into a self-contained project; keep source files and their dependencies together. See `docs/PC_0_21_ASSET_PIPELINE_UI_SCRIPTING_CLOUDS.md` for the precise implemented scope and limitations.
 
 ## Build requirements
 

@@ -133,7 +133,7 @@ add_library(rage_core
  src/scene/Scene.cpp src/scene/PrimitiveMeshes.cpp src/physics/PhysicsWorld.cpp src/animation/Animation.cpp
  src/ai/NavGraph.cpp src/scripting/ScriptSystem.cpp src/audio/AudioSystem.cpp
  src/network/UdpSocket.cpp src/localization/Localization.cpp src/debug/Profiler.cpp
- src/assets/AssetCooker.cpp src/ui/UiSystem.cpp src/debug/CrashReporter.cpp)
+ src/assets/AssetCooker.cpp src/ui/UiSystem.cpp src/debug/Logger.cpp src/debug/CrashReporter.cpp)
 add_dependencies(rage_core rage_shaders)
 target_include_directories(rage_core PUBLIC src)
 target_link_libraries(rage_core PUBLIC Vulkan::Vulkan glfw glm::glm rage_imgui nlohmann_json::nlohmann_json assimp::assimp rage_lua winmm ws2_32 dbghelp windowscodecs ole32 shell32)
@@ -287,4 +287,11 @@ if(BUILD_TESTING)
   target_compile_options(rage_foundation_tests PRIVATE /W4 /permissive-)
  endif()
  add_test(NAME rage_engine_foundation COMMAND rage_foundation_tests)
+
+ add_executable(rage_logger_tests tests/LoggerTests.cpp src/debug/Logger.cpp)
+ target_include_directories(rage_logger_tests PRIVATE src)
+ if(MSVC)
+  target_compile_options(rage_logger_tests PRIVATE /W4 /permissive-)
+ endif()
+ add_test(NAME rage_thread_safe_diagnostic_logger COMMAND rage_logger_tests)
 endif()
