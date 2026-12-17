@@ -99,6 +99,8 @@ int main() {
             "Cooking OBJ dependency package failed: " + error);
     require(package.files.size() == 4U,
             "Cooked OBJ package must contain model, MTL and both textures.");
+    require(package.sourceRoot == fs::canonical(assets),
+            "Cooked model package must report the original project asset root.");
     require(fs::exists(package.destinationRoot / "Models/Props/crate.obj"),
             "Cooked package must preserve the model relative path.");
     require(fs::exists(package.destinationRoot / "Materials/crate.mtl"),

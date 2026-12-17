@@ -537,6 +537,8 @@ bool AssetDependencyResolver::cookModel(
     if (!cooker.cookDirectory(stage, outputRoot, relativeDestination, package, error)) {
       return false;
     }
+    // The staging directory is removed on return; expose the real source root.
+    package.sourceRoot = resolved.assetRoot;
     if (report) *report = std::move(resolved);
     if (error) error->clear();
     return true;
